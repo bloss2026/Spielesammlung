@@ -10,6 +10,8 @@
     <title>Spielesammlung – Brett-, Karten- & Wortspiele</title>
     <link rel="stylesheet" href="./styles.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
+    <script src="./three.min.js" defer></script>
+    <script src="./madn3d.js" defer></script>
     <script src="./app.js" defer></script>
 </head>
 <body>
@@ -226,10 +228,52 @@
 
         <!-- SPIELANSICHT -->
         <main id="game-view" class="main-stage hidden">
+            <header id="madn-immersive-header" class="madn-immersive-header hidden">
+                <div class="madn-glass-panel madn-brand-panel">
+                    <div class="madn-color-dots" aria-hidden="true">
+                        <span class="madn-color-dot dot-red"></span>
+                        <span class="madn-color-dot dot-blue"></span>
+                        <span class="madn-color-dot dot-green"></span>
+                        <span class="madn-color-dot dot-yellow"></span>
+                    </div>
+                    <div class="madn-brand-copy">
+                        <h1>Mensch ärgere dich nicht</h1>
+                        <p>3D-Spielfeldansicht</p>
+                    </div>
+                </div>
+
+                <div class="madn-header-right">
+                    <div id="madn-camera-controls" class="madn-glass-panel madn-camera-controls" aria-label="Kamerasteuerung">
+                        <button id="btn-cam-angled" type="button" class="madn-camera-btn active" aria-pressed="true" onclick="setMadnCameraPreset('angled')">
+                            Schrägansicht
+                        </button>
+                        <button id="btn-cam-top" type="button" class="madn-camera-btn" aria-pressed="false" onclick="setMadnCameraPreset('top')">
+                            Draufsicht
+                        </button>
+                        <button id="btn-cam-auto" type="button" class="madn-camera-btn" aria-pressed="false" onclick="toggleMadnAutoRotate()">
+                            <span id="auto-rotate-dot" class="auto-rotate-dot"></span>
+                            Auto-Drehung
+                        </button>
+                    </div>
+                    <div id="board-view-controls" class="madn-glass-panel board-view-controls hidden" aria-label="Spielfeldansicht">
+                        <button id="btn-board-3d" type="button" class="madn-camera-btn active" aria-pressed="true" onclick="toggleMadn3D()">
+                            3D: Ein
+                        </button>
+                        <button id="btn-board-fullscreen" type="button" class="madn-camera-btn" onclick="toggleMadnFullscreen()">
+                            ⛶ Vollbild
+                        </button>
+                        <button id="btn-madn-home" type="button" class="madn-camera-btn" onclick="goHome()">
+                            🏠 Spiele
+                        </button>
+                    </div>
+                </div>
+            </header>
+
             <div id="board-wrapper" class="board-wrapper">
                 <div id="board-square" class="wood-frame">
                     <div class="wood-board-inner">
                         <canvas id="gameCanvas"></canvas>
+                        <canvas id="madn3dCanvas" class="hidden" aria-label="Dreidimensionales Spielbrett" title="Ziehen zum Drehen, Mausrad zum Zoomen"></canvas>
                         <section id="uno-lobby-panel" class="uno-lobby-panel hidden" aria-live="polite">
                             <h2>UNO-Warteraum</h2>
                             <p id="uno-lobby-seats"></p>
@@ -241,6 +285,23 @@
                         <div id="word-game-panel" class="word-game-panel hidden"></div>
                     </div>
                 </div>
+            </div>
+
+            <div id="madn-minimal-controls" class="madn-minimal-controls hidden" aria-label="Spielsteuerung">
+                <button id="madn-minimal-home" type="button" onclick="goHome()" title="Zur Spielauswahl">← Spiele</button>
+                <span id="madn-minimal-dot" class="madn-minimal-dot"></span>
+                <strong id="madn-minimal-name">Am Zug</strong>
+                <div class="dice-scene madn-minimal-dice" onclick="onMadnRollPress()" title="Würfel">
+                    <div id="dice-cube" class="dice-cube">
+                        <div class="dice-face face-1"><div></div><div></div><div></div><div></div><div class="pip red-pip"></div><div></div><div></div><div></div><div></div></div>
+                        <div class="dice-face face-6"><div class="pip"></div><div></div><div class="pip"></div><div class="pip"></div><div></div><div class="pip"></div><div class="pip"></div><div></div><div class="pip"></div></div>
+                        <div class="dice-face face-2"><div class="pip"></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div class="pip"></div></div>
+                        <div class="dice-face face-5"><div class="pip"></div><div></div><div class="pip"></div><div></div><div class="pip"></div><div></div><div class="pip"></div><div></div><div class="pip"></div></div>
+                        <div class="dice-face face-3"><div class="pip"></div><div></div><div></div><div></div><div class="pip"></div><div></div><div></div><div></div><div class="pip"></div></div>
+                        <div class="dice-face face-4"><div class="pip"></div><div></div><div class="pip"></div><div></div><div></div><div></div><div class="pip"></div><div></div><div class="pip"></div></div>
+                    </div>
+                </div>
+                <button id="madn-minimal-roll" type="button" onclick="onMadnRollPress()">🎲 Würfeln</button>
             </div>
 
             <aside class="side-panel">
@@ -260,41 +321,6 @@
                     <!-- MÄDN Würfel-Block -->
                     <div id="madn-controls" class="control-box hidden">
                         <div class="madn-dice-row">
-                            <div class="dice-scene" onclick="onMadnRollPress()" title="Würfeln (oder Leertaste)">
-                                <div id="dice-cube" class="dice-cube">
-                                    <div class="dice-face face-1">
-                                        <div></div><div></div><div></div>
-                                        <div></div><div class="pip red-pip"></div><div></div>
-                                        <div></div><div></div><div></div>
-                                    </div>
-                                    <div class="dice-face face-6">
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                    </div>
-                                    <div class="dice-face face-2">
-                                        <div class="pip"></div><div></div><div></div>
-                                        <div></div><div></div><div></div>
-                                        <div></div><div></div><div class="pip"></div>
-                                    </div>
-                                    <div class="dice-face face-5">
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                        <div></div><div class="pip"></div><div></div>
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                    </div>
-                                    <div class="dice-face face-3">
-                                        <div class="pip"></div><div></div><div></div>
-                                        <div></div><div class="pip"></div><div></div>
-                                        <div></div><div></div><div class="pip"></div>
-                                    </div>
-                                    <div class="dice-face face-4">
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                        <div></div><div></div><div></div>
-                                        <div class="pip"></div><div></div><div class="pip"></div>
-                                    </div>
-                                </div>
-                            </div>
-
                             <div class="roll-col">
                                 <button id="btn-roll" onclick="onMadnRollPress()" class="btn-roll font-game">
                                     🎲 Würfeln
@@ -342,7 +368,7 @@
 
             <div class="tab-switch">
                 <button id="tab-btn-local" onclick="switchSetupTab('local')" class="tab-btn active">
-                    🏠 Lokal & KI
+                    🏠 Offline
                 </button>
                 <button id="tab-btn-online" onclick="switchSetupTab('online')" class="tab-btn">
                     🌐 Online (Supabase)

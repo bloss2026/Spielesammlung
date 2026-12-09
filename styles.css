@@ -968,9 +968,51 @@ html, body {
     min-width: 0;
     width: 100%;
     height: 100%;
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
+}
+
+.board-view-controls {
+    position: absolute;
+    z-index: 3;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: calc(100% - 16px);
+}
+
+.board-view-btn {
+    min-height: 38px;
+    padding: 7px 10px;
+    border: 1px solid rgba(255, 232, 175, 0.45);
+    border-radius: 11px;
+    background: rgba(2, 6, 23, 0.82);
+    color: #fff0bd;
+    font: 700 0.78rem system-ui, sans-serif;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+}
+
+.board-view-btn:hover {
+    background: rgba(30, 41, 59, 0.96);
+}
+
+.board-wrapper:fullscreen {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    min-height: 100%;
+    padding: 56px 0 0;
+    background: radial-gradient(circle at center, var(--felt-light) 0%, var(--felt-dark) 100%);
+}
+
+#game-view.madn-game .board-wrapper {
+    padding-top: var(--board-controls-space, 56px);
 }
 
 .wood-frame {
@@ -1007,6 +1049,24 @@ html, body {
     border-radius: 14px;
     overflow: hidden;
     position: relative;
+}
+
+#game-view.madn-3d .wood-frame {
+    border-width: 3px;
+    border-bottom-width: 9px;
+    box-shadow:
+        0 18px 45px rgba(0, 0, 0, 0.65),
+        0 9px 0 #321a09,
+        0 15px 18px rgba(0, 0, 0, 0.55),
+        inset 0 2px 3px rgba(255, 235, 205, 0.45),
+        inset 0 -3px 6px rgba(0, 0, 0, 0.7);
+}
+
+#game-view.madn-3d .wood-board-inner {
+    background: linear-gradient(145deg, #e1b580 0%, #c29162 48%, #93613c 100%);
+    box-shadow:
+        inset 0 5px 14px rgba(45, 22, 6, 0.62),
+        inset 0 -3px 8px rgba(255, 235, 200, 0.3);
 }
 
 #game-view.uno-game .wood-frame,
@@ -1127,6 +1187,20 @@ html, body {
     height: 100%;
     display: block;
     cursor: pointer;
+}
+
+#madn3dCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+    touch-action: none;
+}
+
+#madn3dCanvas:active {
+    cursor: grabbing;
 }
 
 /* Seitenleiste */
@@ -1649,6 +1723,23 @@ html, body {
     flex: 1 1 135px;
 }
 
+.madn-slot-row {
+    flex-wrap: wrap;
+}
+
+.madn-slot-row .slot-label-wrap {
+    flex: 1 1 110px;
+}
+
+.madn-slot-row input.madn-player-name {
+    flex: 1 1 110px;
+    min-width: 90px;
+}
+
+.madn-slot-row select.ui-select {
+    flex: 1 1 135px;
+}
+
 .slot-label-wrap {
     display: flex;
     align-items: center;
@@ -1850,4 +1941,467 @@ select.ui-select, input.ui-input {
 ::-webkit-scrollbar-thumb {
     background: rgba(212, 163, 115, 0.45);
     border-radius: 4px;
+}
+
+/* Immersive Mensch-aergere-dich-nicht view */
+#game-view.madn-game {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: radial-gradient(circle at center, #2c3e50 0%, #1a252f 100%);
+    display: block;
+}
+
+#game-view.madn-game:fullscreen {
+    width: 100vw;
+    height: 100dvh;
+}
+
+#game-view.madn-game .board-wrapper {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+}
+
+#game-view.madn-game .wood-frame,
+#game-view.madn-game.madn-3d .wood-frame {
+    width: min(100vw, 100dvh);
+    height: min(100vw, 100dvh);
+    max-width: 100%;
+    max-height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+#game-view.madn-game.madn-3d .wood-board-inner {
+    overflow: visible;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.madn-immersive-header {
+    position: absolute;
+    z-index: 6;
+    top: max(14px, env(safe-area-inset-top));
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    pointer-events: none;
+}
+
+.madn-glass-panel {
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.88);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24);
+    color: #1e293b;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    pointer-events: auto;
+}
+
+.madn-brand-panel {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+}
+
+.madn-color-dots {
+    display: flex;
+    align-items: center;
+    padding-left: 2px;
+}
+
+.madn-color-dot {
+    width: 17px;
+    height: 17px;
+    margin-left: -3px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.25);
+}
+
+.madn-color-dot:first-child {
+    margin-left: 0;
+}
+
+.dot-red { background: #dc2626; }
+.dot-blue { background: #2563eb; }
+.dot-green { background: #059669; }
+.dot-yellow { background: #eab308; }
+
+.madn-brand-copy h1 {
+    margin: 0;
+    color: #0f172a;
+    font-size: clamp(0.9rem, 2.2vw, 1.15rem);
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+}
+
+.madn-brand-copy p {
+    margin: 3px 0 0;
+    color: #64748b;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.madn-header-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.madn-camera-controls,
+.board-view-controls {
+    position: static;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-width: min(100%, 520px);
+    padding: 5px;
+    pointer-events: auto;
+}
+
+.madn-camera-btn {
+    min-height: 36px;
+    padding: 7px 11px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.78);
+    color: #334155;
+    font: 700 0.75rem system-ui, sans-serif;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.madn-camera-btn:hover {
+    background: #fff;
+    transform: translateY(-1px);
+}
+
+.madn-camera-btn.active {
+    background: #1e293b;
+    color: #fff;
+}
+
+.madn-camera-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.auto-rotate-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 4px;
+    border-radius: 50%;
+    background: #94a3b8;
+}
+
+.auto-rotate-dot.is-rotating {
+    background: #10b981;
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16);
+}
+
+#game-view.madn-game .side-panel {
+    display: none;
+}
+
+.madn-minimal-controls {
+    position: absolute;
+    z-index: 8;
+    left: 50%;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 7px 9px 7px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    color: #0f172a;
+    pointer-events: auto;
+}
+
+.madn-minimal-dot {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 auto;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.25);
+}
+
+.madn-minimal-controls button {
+    min-height: 36px;
+    border: 0;
+    border-radius: 999px;
+    padding: 7px 12px;
+    background: #ea580c;
+    color: #fff;
+    font: 800 0.78rem system-ui, sans-serif;
+}
+
+.madn-minimal-controls button:disabled {
+    opacity: 0.45;
+}
+
+.madn-minimal-controls .madn-minimal-dice {
+    width: 46px;
+    height: 46px;
+    flex: 0 0 46px;
+}
+
+.madn-minimal-controls .dice-cube {
+    --tz: 23px;
+}
+
+#game-view.madn-game .madn-header-right,
+#game-view.madn-game .madn-camera-controls,
+#game-view.madn-game .board-view-controls {
+    display: none !important;
+}
+
+#game-view.madn-game .side-panel-legacy {
+    position: absolute;
+    z-index: 4;
+    top: 104px;
+    right: max(18px, env(safe-area-inset-right));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    width: min(320px, 30vw);
+    height: auto;
+    display: grid;
+    grid-template-rows: auto auto minmax(100px, 1fr);
+    gap: 10px;
+    pointer-events: none;
+}
+
+#game-view.madn-game .side-panel > .panel-card {
+    min-width: 0;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.87);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    color: #1e293b;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    pointer-events: auto;
+}
+
+#game-view.madn-game .turn-caption,
+#game-view.madn-game .log-title {
+    color: #64748b;
+}
+
+#game-view.madn-game .turn-name {
+    color: #0f172a;
+}
+
+#game-view.madn-game .badge-pill {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+#game-view.madn-game .control-box {
+    padding: 9px;
+    border-color: rgba(148, 163, 184, 0.36);
+    background: rgba(241, 245, 249, 0.88);
+}
+
+#game-view.madn-game .status-hint {
+    color: #475569;
+}
+
+#game-view.madn-game .sub-hint {
+    color: #64748b;
+}
+
+#game-view.madn-game .player-card {
+    border-color: #e2e8f0;
+    background: rgba(241, 245, 249, 0.8);
+}
+
+#game-view.madn-game .player-card.active {
+    border-color: #f59e0b;
+    background: #fff7ed;
+}
+
+#game-view.madn-game .player-card-name {
+    color: #1e293b;
+}
+
+#game-view.madn-game .player-card-stats {
+    color: #64748b;
+}
+
+#game-view.madn-game .log-panel {
+    display: flex;
+    min-height: 0;
+    background: rgba(15, 23, 42, 0.82);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #f8fafc;
+}
+
+#game-view.madn-game .log-title,
+#game-view.madn-game .log-close-btn {
+    color: #e2e8f0;
+}
+
+@media (max-width: 700px) {
+    .madn-immersive-header {
+        top: max(8px, env(safe-area-inset-top));
+        left: max(8px, env(safe-area-inset-left));
+        right: max(8px, env(safe-area-inset-right));
+        align-items: stretch;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .madn-brand-panel {
+        align-self: flex-start;
+        padding: 8px 11px;
+        border-radius: 13px;
+    }
+
+    .madn-color-dot {
+        width: 14px;
+        height: 14px;
+    }
+
+    .madn-header-right {
+        width: 100%;
+        flex-direction: row;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 5px;
+    }
+
+    .madn-camera-controls,
+    .board-view-controls {
+        gap: 3px;
+        padding: 4px;
+        border-radius: 13px;
+    }
+
+    .madn-camera-btn {
+        min-height: 32px;
+        padding: 6px 7px;
+        font-size: 0.66rem;
+    }
+
+    #game-view.madn-game .side-panel {
+        top: auto;
+        right: max(8px, env(safe-area-inset-right));
+        bottom: max(8px, env(safe-area-inset-bottom));
+        left: max(8px, env(safe-area-inset-left));
+        width: auto;
+        height: auto;
+        max-height: min(39dvh, 310px);
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+        grid-template-rows: auto;
+        gap: 6px;
+    }
+
+    #game-view.madn-game .side-panel > .panel-card {
+        padding: 8px;
+        border-radius: 13px;
+    }
+
+    #game-view.madn-game .side-panel > .panel-card:first-child {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    #game-view.madn-game .side-panel > .panel-card:nth-child(2) {
+        grid-column: 2;
+        grid-row: 1;
+        overflow: auto;
+    }
+
+    #game-view.madn-game .side-panel > .log-panel {
+        display: none;
+    }
+
+    #game-view.madn-game .madn-dice-row {
+        gap: 7px;
+    }
+
+    #game-view.madn-game .dice-scene {
+        width: 46px;
+        height: 46px;
+    }
+
+    #game-view.madn-game .dice-cube {
+        --tz: 23px;
+    }
+
+    #game-view.madn-game .btn-roll {
+        padding: 7px;
+        font-size: 0.78rem;
+    }
+
+    #game-view.madn-game .status-hint {
+        font-size: 0.66rem;
+    }
+
+    #game-view.madn-game .players-grid.four-cols {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    #game-view.madn-game .player-card {
+        padding: 5px 6px;
+    }
+}
+
+@media (max-width: 380px) {
+    .madn-camera-btn {
+        min-height: 30px;
+        padding: 5px 6px;
+        font-size: 0.6rem;
+    }
+
+    .madn-brand-copy p {
+        font-size: 0.64rem;
+    }
+}
+
+@media (max-width: 500px) {
+    #game-view.madn-game .side-panel {
+        max-height: min(42dvh, 350px);
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto;
+    }
+
+    #game-view.madn-game .side-panel > .panel-card:nth-child(2) {
+        grid-column: 1;
+        grid-row: 2;
+    }
 }

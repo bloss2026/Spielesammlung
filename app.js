@@ -824,7 +824,16 @@
 
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        navigator.serviceWorker.register('./sw.js').then((registration) => {
+            registration.update();
+        }).catch(() => {});
+
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (refreshing) return;
+            refreshing = true;
+            window.location.reload();
+        });
     });
 }
 
@@ -1225,9 +1234,7 @@ async function createOnlineRoom() {
 
     const gType = hub.setupGameType;
     const mySeat = parseInt(document.getElementById('online-seat-select').value, 10);
-    const playerName = ['uno', 'romme', 'maumau'].includes(gType)
-        ? normalizeUnoPlayerName(document.getElementById('uno-online-player-name').value, mySeat)
-        : '';
+    const playerName = normalizeUnoPlayerName(document.getElementById('uno-online-player-name').value, mySeat);
     hub.gameType = gType;
     initGameForOnlineCreate(gType, mySeat, playerName);
 
@@ -1363,7 +1370,7 @@ async function joinOnlineRoom() {
         applyRemotePayload(data.state);
     }
     if (data.state.gameType === 'madn') {
-        ensureMadnSeatJoined(mySeat);
+        ensureMadnSeatJoined(mySeat, normalizeUnoPlayerName(playerNameInput.value, mySeat));
         await pushOnlineState();
     }
     startOnlineSync();
@@ -1668,6 +1675,10 @@ const slf = {
 };
 
 function goHome() {
+    const gameView = document.getElementById('game-view');
+    if (document.fullscreenElement === gameView && document.exitFullscreen) {
+        document.exitFullscreen().catch(error => console.error('Vollbild konnte nicht beendet werden:', error));
+    }
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = null;
     online.active = false;
@@ -1696,11 +1707,39 @@ function goHome() {
 function enterGameView() {
     hub.view = 'GAME';
     const info = GAME_INFO[hub.gameType];
+    const isMadn = hub.gameType === 'madn';
+    const gameView = document.getElementById('game-view');
     recordRecentlyPlayed(hub.gameType);
     document.getElementById('home-view').classList.add('hidden');
-    document.getElementById('game-view').classList.remove('hidden');
-    document.getElementById('game-view').classList.toggle('uno-game', hub.gameType === 'uno');
-    document.getElementById('game-view').classList.toggle('card-game', ['romme', 'maumau'].includes(hub.gameType));
+    gameView.classList.remove('hidden');
+    gameView.classList.toggle('uno-game', hub.gameType === 'uno');
+    gameView.classList.toggle('card-game', ['romme', 'maumau'].includes(hub.gameType));
+    gameView.classList.toggle('madn-game', isMadn);
+    gameView.classList.toggle('madn-3d', isMadn);
+    document.getElementById('madn-immersive-header').classList.toggle('hidden', !isMadn);
+    document.getElementById('board-view-controls').classList.add('hidden');
+    document.getElementById('madn-camera-controls').classList.add('hidden');
+    document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn);
+    document.getElementById('btn-board-3d').setAttribute('aria-pressed', String(isMadn));
+    document.getElementById('btn-board-3d').textContent = isMadn ? '3D: Ein' : '3D: Aus';
+    document.getElementById('btn-board-3d').disabled = false;
+    document.getElementById('btn-board-3d').title = '3D-Ansicht umschalten';
+
+    if (isMadn && !madn3dRenderer) {
+        try {
+            madn3dRenderer = window.Madn3D.create(madn3dCanvas, TRACK_COORDS, MADN_DEFS);
+        } catch (error) {
+            console.error('Echtes 3D konnte nicht initialisiert werden:', error);
+            gameView.classList.remove('madn-3d');
+            document.getElementById('madn-camera-controls').classList.add('hidden');
+            document.getElementById('btn-board-3d').disabled = true;
+            document.getElementById('btn-board-3d').textContent = '3D nicht verfügbar';
+            document.getElementById('btn-board-3d').setAttribute('aria-pressed', 'false');
+            document.getElementById('btn-board-3d').title = `3D-Ansicht nicht verfügbar: ${error.message}`;
+            document.getElementById('madn-hint').textContent = '3D benötigt WebGL. Das Spiel läuft in der 2D-Ansicht weiter.';
+        }
+    }
+    document.getElementById('madn-camera-controls').classList.toggle('hidden', !isMadn || !madn3dRenderer);
 
     document.getElementById('btn-home').classList.remove('hidden');
     document.getElementById('btn-toggle-log').classList.remove('hidden');
@@ -1709,8 +1748,94 @@ function enterGameView() {
     document.getElementById('header-icon').textContent = info.icon;
     document.getElementById('header-title').textContent = info.title;
     document.getElementById('word-game-panel').classList.toggle('hidden', hub.gameType !== 'slf');
-    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf');
+    const show3D = isMadn && gameView.classList.contains('madn-3d') && !!madn3dRenderer;
+    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf' || show3D);
+    madn3dCanvas.classList.toggle('hidden', !show3D);
     updateBoardDimensions();
+    if (isMadn && !document.fullscreenElement) {
+        toggleMadnFullscreen();
+    }
+}
+
+function toggleMadn3D() {
+    if (!madn3dRenderer) return;
+    const gameView = document.getElementById('game-view');
+    const enabled = gameView.classList.toggle('madn-3d');
+    const button = document.getElementById('btn-board-3d');
+    button.setAttribute('aria-pressed', String(enabled));
+    button.textContent = enabled ? '3D: Ein' : '3D: Aus';
+    document.getElementById('gameCanvas').classList.toggle('hidden', enabled);
+    madn3dCanvas.classList.toggle('hidden', !enabled);
+    document.getElementById('madn-camera-controls').classList.toggle('hidden', !enabled);
+    updateBoardDimensions();
+}
+
+function updateMadnFullscreenButton() {
+    const button = document.getElementById('btn-board-fullscreen');
+    if (!button) return;
+    const isFullscreen = document.fullscreenElement === document.getElementById('game-view');
+    button.textContent = isFullscreen ? '⤢ Vollbild beenden' : '⛶ Vollbild';
+    button.setAttribute('aria-label', isFullscreen ? 'Vollbild beenden' : 'Spielfeld im Vollbild anzeigen');
+}
+
+async function toggleMadnFullscreen() {
+    const gameView = document.getElementById('game-view');
+    try {
+        if (document.fullscreenElement === gameView) {
+            await document.exitFullscreen();
+            return;
+        }
+
+        if (!gameView.requestFullscreen) {
+            document.getElementById('madn-hint').textContent = 'Vollbild wird von diesem Browser nicht unterstützt.';
+            return;
+        }
+
+        await gameView.requestFullscreen();
+    } catch (error) {
+        const action = document.fullscreenElement === gameView ? 'beendet' : 'aktiviert';
+        console.error(`Vollbild konnte nicht ${action} werden:`, error);
+        document.getElementById('madn-hint').textContent = `Vollbild konnte nicht ${action} werden.`;
+    }
+}
+
+document.addEventListener('fullscreenchange', () => {
+    updateMadnFullscreenButton();
+    requestAnimationFrame(updateBoardDimensions);
+});
+
+function setMadnCameraPreset(preset) {
+    if (!madn3dRenderer) return;
+    madn3dRenderer.setCameraPreset(preset);
+    const isTop = preset === 'top';
+    document.getElementById('btn-cam-angled').classList.toggle('active', !isTop);
+    document.getElementById('btn-cam-angled').setAttribute('aria-pressed', String(!isTop));
+    document.getElementById('btn-cam-top').classList.toggle('active', isTop);
+    document.getElementById('btn-cam-top').setAttribute('aria-pressed', String(isTop));
+    setMadnAutoRotateUI(false);
+}
+
+function setMadnAutoRotateUI(enabled) {
+    const button = document.getElementById('btn-cam-auto');
+    const dot = document.getElementById('auto-rotate-dot');
+    button.classList.toggle('active', enabled);
+    button.setAttribute('aria-pressed', String(enabled));
+    dot.classList.toggle('is-rotating', enabled);
+}
+
+function toggleMadnAutoRotate() {
+    if (!madn3dRenderer) return;
+    const enabled = madn3dRenderer.toggleAutoRotate();
+    setMadnAutoRotateUI(enabled);
+    document.getElementById('btn-cam-angled').classList.remove('active');
+    document.getElementById('btn-cam-angled').setAttribute('aria-pressed', 'false');
+    document.getElementById('btn-cam-top').classList.remove('active');
+    document.getElementById('btn-cam-top').setAttribute('aria-pressed', 'false');
+}
+
+function toggleMadnNameField(playerId, role) {
+    const nameInput = document.getElementById(`slot-name-${playerId}`);
+    if (nameInput) nameInput.hidden = role !== 'human';
 }
 
 function openGameSetup(gameType, tab = 'local') {
@@ -1739,26 +1864,27 @@ function openGameSetup(gameType, tab = 'local') {
     const onlineNameInput = document.getElementById('uno-online-player-name');
     slotsEl.innerHTML = '';
     seatSelect.innerHTML = '';
-    onlineNameField.classList.toggle('hidden', !['uno', 'romme', 'maumau'].includes(gameType));
+    onlineNameField.classList.remove('hidden');
 
     if (gameType === 'madn') {
         const defs = [
-            { id: 0, label: 'Rot (Oben links)', color: '#dc2626', defRole: 'human' },
-            { id: 1, label: 'Blau (Oben rechts)', color: '#2563eb', defRole: 'ai_smart' },
-            { id: 2, label: 'Gelb (Unten rechts)', color: '#eab308', defRole: 'ai_easy' },
-            { id: 3, label: 'Grün (Unten links)', color: '#16a34a', defRole: 'ai_smart' }
+            { id: 0, label: 'Rot', color: '#dc2626', defRole: 'human' },
+            { id: 1, label: 'Blau', color: '#2563eb', defRole: 'ai_smart' },
+            { id: 2, label: 'Gelb', color: '#eab308', defRole: 'ai_easy' },
+            { id: 3, label: 'Grün', color: '#16a34a', defRole: 'ai_smart' }
         ];
         defs.forEach(d => {
             slotsEl.innerHTML += `
-                <div class="slot-row">
+                <div class="slot-row madn-slot-row">
                     <div class="slot-label-wrap">
                         <span class="slot-dot" style="background:${d.color}"></span>
                         <span>${d.label}</span>
                     </div>
-                    <select id="slot-role-${d.id}" class="ui-select">
+                    <input id="slot-name-${d.id}" type="text" maxlength="20" value="${d.label}" class="ui-input madn-player-name" aria-label="Name für ${d.label}" ${d.defRole === 'human' ? '' : 'hidden'}>
+                    <select id="slot-role-${d.id}" class="ui-select" onchange="toggleMadnNameField(${d.id}, this.value)">
                         <option value="human" ${d.defRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
-                        <option value="ai_easy" ${d.defRole === 'ai_easy' ? 'selected' : ''}>🤖 KI (Leicht)</option>
-                        <option value="ai_smart" ${d.defRole === 'ai_smart' ? 'selected' : ''}>🧠 KI (Schlau)</option>
+                        <option value="ai_easy" ${d.defRole === 'ai_easy' ? 'selected' : ''}>🤖 Computer (Leicht)</option>
+                        <option value="ai_smart" ${d.defRole === 'ai_smart' ? 'selected' : ''}>🧠 Computer (Schlau)</option>
                         <option value="none">🚫 Aus</option>
                     </select>
                 </div>`;
@@ -1775,8 +1901,8 @@ function openGameSetup(gameType, tab = 'local') {
                     <input id="slot-name-${id}" type="text" maxlength="20" value="Spieler ${id}" class="ui-input" aria-label="Name Spieler ${id}">
                     <select id="slot-role-${id}" class="ui-select">
                         <option value="human" ${defaultRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
-                        <option value="ai_easy" ${defaultRole === 'ai_easy' ? 'selected' : ''}>🤖 KI (Leicht)</option>
-                        <option value="ai_smart">🧠 KI (Schlau)</option>
+                        <option value="ai_easy" ${defaultRole === 'ai_easy' ? 'selected' : ''}>🤖 Computer (Leicht)</option>
+                        <option value="ai_smart">🧠 Computer (Schlau)</option>
                         <option value="none" ${defaultRole === 'none' ? 'selected' : ''}>🚫 Aus</option>
                     </select>
                 </div>`;
@@ -1796,8 +1922,8 @@ function openGameSetup(gameType, tab = 'local') {
                     <input id="slot-name-${id}" type="text" maxlength="20" value="Spieler ${id}" class="ui-input" aria-label="Name Spieler ${id}">
                     <select id="slot-role-${id}" class="ui-select">
                         <option value="human" ${defaultRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
-                        <option value="ai_easy" ${defaultRole === 'ai_easy' ? 'selected' : ''}>🤖 KI (Leicht)</option>
-                        <option value="ai_smart">🧠 KI (Schlau)</option>
+                        <option value="ai_easy" ${defaultRole === 'ai_easy' ? 'selected' : ''}>🤖 Computer (Leicht)</option>
+                        <option value="ai_smart">🧠 Computer (Schlau)</option>
                         <option value="none" ${defaultRole === 'none' ? 'selected' : ''}>🚫 Aus</option>
                     </select>
                 </div>`;
@@ -1815,14 +1941,14 @@ function openGameSetup(gameType, tab = 'local') {
                 <div class="slot-label-wrap"><span class="slot-dot" style="background:#dc2626"></span><span>${labels[0]}</span></div>
                 <select id="slot-role-1" class="ui-select">
                     <option value="human" selected>👤 Mensch</option>
-                    ${gameType === 'slf' ? '' : '<option value="ai_easy">🤖 KI (Leicht)</option><option value="ai_smart">🧠 KI (Schlau)</option>'}
+                    ${gameType === 'slf' ? '' : '<option value="ai_easy">🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>'}
                 </select>
             </div>
             <div class="slot-row">
                 <div class="slot-label-wrap"><span class="slot-dot" style="background:#2563eb"></span><span>${labels[1]}</span></div>
                 <select id="slot-role-2" class="ui-select">
                     <option value="human">👤 Mensch</option>
-                    ${gameType === 'slf' ? '' : '<option value="ai_easy" selected>🤖 KI (Leicht)</option><option value="ai_smart">🧠 KI (Schlau)</option>'}
+                    ${gameType === 'slf' ? '' : '<option value="ai_easy" selected>🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>'}
                 </select>
             </div>`;
         seatSelect.innerHTML = `
@@ -1840,16 +1966,16 @@ function openGameSetup(gameType, tab = 'local') {
                 <div class="slot-label-wrap"><span class="slot-dot" style="background:${c1}"></span><span>${p1Label}</span></div>
                 <select id="slot-role-1" class="ui-select">
                     <option value="human" selected>👤 Mensch</option>
-                    <option value="ai_easy">🤖 KI (Leicht)</option>
-                    <option value="ai_smart">🧠 KI (Schlau)</option>
+                    <option value="ai_easy">🤖 Computer (Leicht)</option>
+                    <option value="ai_smart">🧠 Computer (Schlau)</option>
                 </select>
             </div>
             <div class="slot-row">
                 <div class="slot-label-wrap"><span class="slot-dot" style="background:${c2}"></span><span>${p2Label}</span></div>
                 <select id="slot-role-2" class="ui-select">
                     <option value="human">👤 Mensch</option>
-                    <option value="ai_easy">🤖 KI (Leicht)</option>
-                    <option value="ai_smart" selected>🧠 KI (Schlau)</option>
+                    <option value="ai_easy">🤖 Computer (Leicht)</option>
+                    <option value="ai_smart" selected>🧠 Computer (Schlau)</option>
                 </select>
             </div>`;
         seatSelect.innerHTML = `
@@ -1858,14 +1984,14 @@ function openGameSetup(gameType, tab = 'local') {
         if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
     }
 
-    if (['uno', 'romme', 'maumau'].includes(gameType)) {
-        onlineNameInput.value = `Spieler ${seatSelect.value || 1}`;
+    if (onlineSupported) {
+        onlineNameInput.value = `Spieler ${(parseInt(seatSelect.value, 10) || 0) + 1}`;
         onlineNameInput.dataset.customized = 'false';
         onlineNameInput.setAttribute('aria-label', `Dein ${info.title}-Name`);
         if (onlineNameInput.dataset.bound !== 'true') {
             seatSelect.addEventListener('change', () => {
                 if (onlineNameInput.dataset.customized !== 'true') {
-                    onlineNameInput.value = `Spieler ${seatSelect.value}`;
+                    onlineNameInput.value = `Spieler ${(parseInt(seatSelect.value, 10) || 0) + 1}`;
                 }
             });
             onlineNameInput.addEventListener('input', () => {
@@ -1928,8 +2054,11 @@ function logEvent(msg, colorHex = '#cbd5e1') {
 // --- 4. GEMEINSAMES HIGH-DPI CANVAS & RESIZING ---
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
+const madn3dCanvas = document.getElementById('madn3dCanvas');
+let madn3dRenderer = null;
 const boardWrapper = document.getElementById('board-wrapper');
 const boardSquare = document.getElementById('board-square');
+madn3dCanvas.addEventListener('madn3dautorotate', event => setMadnAutoRotateUI(event.detail.enabled));
 
 let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
 
@@ -1950,6 +2079,9 @@ function updateBoardDimensions() {
     canvas.width = Math.round(innerRect.width * dpr);
     canvas.height = Math.round(innerRect.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (madn3dRenderer && hub.gameType === 'madn') {
+        madn3dRenderer.resize(innerRect.width, innerRect.height, dpr);
+    }
 
     const size = innerRect.width;
     const height = innerRect.height;
@@ -2021,7 +2153,8 @@ function mainLoop() {
     let needsDraw = false;
     if (hub.view === 'GAME') {
         hub.pulseTime += 0.1;
-        if (hub.gameType === 'madn' && madn.phase === 'SELECT_PIECE') needsDraw = true;
+        if (hub.gameType === 'madn' && madn.phase === 'SELECT_PIECE' &&
+            !document.getElementById('game-view').classList.contains('madn-3d')) needsDraw = true;
         if (hub.gameType === 'muehle' || hub.gameType === 'dame') needsDraw = true;
         if (hub.particles.length > 0) {
             for (let i = hub.particles.length - 1; i >= 0; i--) {
@@ -2101,10 +2234,10 @@ function applyMadnRemote(remote) {
     if (madn.phase === 'GAME_OVER' && madn.rankings.length > 0) showVictoryModal(false);
 }
 
-function ensureMadnSeatJoined(seatId) {
+function ensureMadnSeatJoined(seatId, playerName = '') {
     if (!madn.players.some(p => p.id === seatId)) {
         madn.players.push({
-            id: seatId, name: MADN_DEFS[seatId].name, role: 'human', isAI: false, finished: false,
+            id: seatId, name: normalizeUnoPlayerName(playerName, seatId) || MADN_DEFS[seatId].name, role: 'human', isAI: false, finished: false,
             pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
         });
         madn.players.sort((a, b) => a.id - b.id);
@@ -2336,7 +2469,9 @@ function completeMadnMove(player, piece, move) {
         const px = madnGridToPx(g.x, g.y);
         move.captured.piece.progress = -1;
         sfx.capture();
-        spawnParticles(px.x, px.y, MADN_DEFS[move.captured.player.id].color);
+        if (!document.getElementById('game-view').classList.contains('madn-3d')) {
+            spawnParticles(px.x, px.y, MADN_DEFS[move.captured.player.id].color);
+        }
         logEvent(`💥 ${player.name} wirft ${move.captured.player.name} raus!`, '#f87171');
     } else if (move.isEnterGoal) {
         sfx.goalOrKing();
@@ -2382,6 +2517,30 @@ function advanceMadnTurn() {
 }
 
 function renderMadnBoard() {
+    if (madn3dRenderer && document.getElementById('game-view').classList.contains('madn-3d')) {
+        const pieces = [];
+        madn.players.forEach(player => player.pieces.forEach(piece => {
+            const position = getMadnPieceGrid(player.id, piece.progress, piece.id);
+            const animating = madn.animPiece &&
+                madn.animPiece.playerId === player.id &&
+                madn.animPiece.pieceId === piece.id;
+            pieces.push({
+                playerId: player.id,
+                pieceId: piece.id,
+                x: animating ? (madn.animPiece.x - metrics.pad) / metrics.cell : position.x,
+                y: animating ? (madn.animPiece.y - metrics.pad) / metrics.cell : position.y,
+                lift: animating ? madn.animPiece.lift / metrics.cell : 0,
+                selectable: madn.validMoves.some(move => move.playerId === player.id && move.pieceId === piece.id)
+            });
+        }));
+        const destinations = madn.validMoves.map(move => {
+            const point = getMadnPieceGrid(move.playerId, move.toProgress, move.pieceId);
+            return { x: point.x, y: point.y, captured: !!move.captured };
+        });
+        madn3dRenderer.render({ pieces, destinations });
+        return;
+    }
+
     const { size, cell } = metrics;
     ctx.clearRect(0, 0, size, size);
 
@@ -3079,6 +3238,20 @@ function renderDameBoard() {
 }
 
 // --- 8. GEMEINSAME POINTER-INTERAKTION & SIEGEREHRUNG ---
+madn3dCanvas.addEventListener('madn3dselect', event => {
+    if (hub.view !== 'GAME' || hub.gameType !== 'madn' || madn.phase !== 'SELECT_PIECE') return;
+    const player = madn.players[madn.currentIdx];
+    if (!canControlMadn(player)) return;
+    const move = madn.validMoves.find(candidate => {
+        if (candidate.playerId !== player.id) return false;
+        if (event.detail.type === 'piece') return candidate.pieceId === event.detail.pieceId;
+        if (event.detail.type !== 'destination') return false;
+        const destination = getMadnPieceGrid(candidate.playerId, candidate.toProgress, candidate.pieceId);
+        return destination.x === event.detail.x && destination.y === event.detail.y;
+    });
+    if (move) animateMadnMove(move);
+});
+
 canvas.addEventListener('pointerdown', (e) => {
     if (hub.view !== 'GAME') return;
     const rect = canvas.getBoundingClientRect();
@@ -3211,7 +3384,7 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         initCardGameLobby(gameType, mySeat, playerName);
     } else if (gameType === 'madn') {
         madn.players = [{
-            id: mySeat, name: MADN_DEFS[mySeat].name, role: 'human', isAI: false, finished: false,
+            id: mySeat, name: normalizeUnoPlayerName(playerName, mySeat), role: 'human', isAI: false, finished: false,
             pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
         }];
         madn.currentIdx = 0; madn.dice = 6; madn.rollsUsed = 0; madn.phase = 'WAIT_ROLL';
@@ -3322,8 +3495,12 @@ function startLocalGame() {
         for (let i = 0; i < 4; i++) {
             const role = document.getElementById(`slot-role-${i}`).value;
             if (role !== 'none') {
+                const nameInput = document.getElementById(`slot-name-${i}`);
+                const customName = role === 'human'
+                    ? normalizeUnoPlayerName(nameInput?.value, i)
+                    : MADN_DEFS[i].name;
                 list.push({
-                    id: i, name: MADN_DEFS[i].name, role, isAI: role !== 'human', finished: false,
+                    id: i, name: customName, role, isAI: role !== 'human', finished: false,
                     pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
                 });
             }
@@ -3497,7 +3674,11 @@ function refreshAllUI() {
         const def = MADN_DEFS[p.id];
         const mine = canControlMadn(p);
         document.getElementById('turn-badge-dot').style.backgroundColor = def.color;
-        document.getElementById('turn-player-label').textContent = `${def.name} (${formatRoleName(p.role, p.id === online.mySeat)})`;
+        document.getElementById('turn-player-label').textContent = `${p.name} (${formatRoleName(p.role, p.id === online.mySeat)})`;
+        document.getElementById('madn-minimal-dot').style.backgroundColor = def.color;
+        document.getElementById('madn-minimal-name').textContent = p.name;
+        const minimalRoll = document.getElementById('madn-minimal-roll');
+        minimalRoll.disabled = !(madn.phase === 'WAIT_ROLL' && mine);
 
         const maxR = hasMadnThreeRolls(p) ? 3 : 1;
         const att = Math.min(maxR, madn.rollsUsed + (madn.phase === 'WAIT_ROLL' ? 1 : 0));
@@ -3527,7 +3708,7 @@ function refreshAllUI() {
                     <div class="player-card-top">
                         <div class="player-name-wrap">
                             <span class="player-color-dot" style="background:${pDef.color}"></span>
-                            <span class="player-card-name">${pDef.name}</span>
+                            <span class="player-card-name">${pl.name}</span>
                         </div>
                     </div>
                     <div class="player-card-stats">Ziel: <strong>${goal}/4</strong></div>

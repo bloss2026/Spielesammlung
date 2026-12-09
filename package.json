@@ -1,0 +1,8 @@
+{
+  "name": "mensch-aergere-dich-nicht",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "three": "0.159.0"
+  }
+}
