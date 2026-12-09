@@ -1,0 +1,3750 @@
+/**
+ * ============================================================================
+ * SPIELESAMMLUNG PWA – BRETT-, KARTEN- & WORTSPIELE
+ * Startseite, Offline-Service-Worker, Web-Audio, KI & Supabase-Spielesync
+ * ============================================================================
+ */
+
+// New game modules
+    function getTicWinner(board) {
+        const lines = [
+            [0, 1, 2], [3, 4, 5], [6, 7, 8],
+            [0, 3, 6], [1, 4, 7], [2, 5, 8],
+            [0, 4, 8], [2, 4, 6]
+        ];
+        for (const line of lines) {
+            if (board[line[0]] && board[line[0]] === board[line[1]] && board[line[1]] === board[line[2]]) return board[line[0]];
+        }
+        return board.every(Boolean) ? 3 : null;
+    }
+
+    function renderTicBoard() {
+        const { size } = metrics;
+        const pad = size * 0.08;
+        const cell = (size - pad * 2) / 3;
+        ctx.clearRect(0, 0, size, size);
+        ctx.fillStyle = '#edd0a4';
+        ctx.fillRect(0, 0, size, size);
+        ctx.strokeStyle = '#5c3718';
+        ctx.lineWidth = Math.max(3, size * 0.018);
+
+        for (let i = 1; i < 3; i++) {
+            ctx.beginPath();
+            ctx.moveTo(pad + i * cell, pad);
+            ctx.lineTo(pad + i * cell, pad + 3 * cell);
+            ctx.moveTo(pad, pad + i * cell);
+            ctx.lineTo(pad + 3 * cell, pad + i * cell);
+            ctx.stroke();
+        }
+
+        tic.board.forEach((value, index) => {
+            if (!value) return;
+            const r = Math.floor(index / 3), c = index % 3;
+            const cx = pad + (c + 0.5) * cell, cy = pad + (r + 0.5) * cell;
+            ctx.save();
+            ctx.lineWidth = Math.max(5, size * 0.045);
+            ctx.strokeStyle = value === 1 ? '#dc2626' : '#2563eb';
+            if (value === 1) {
+                ctx.beginPath();
+                ctx.moveTo(cx - cell * 0.25, cy - cell * 0.25);
+                ctx.lineTo(cx + cell * 0.25, cy + cell * 0.25);
+                ctx.moveTo(cx + cell * 0.25, cy - cell * 0.25);
+                ctx.lineTo(cx - cell * 0.25, cy + cell * 0.25);
+                ctx.stroke();
+            } else {
+                ctx.beginPath();
+                ctx.arc(cx, cy, cell * 0.28, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.restore();
+        });
+    }
+
+    function executeTicMove(index) {
+        if (tic.winner || tic.board[index]) return;
+        tic.board[index] = tic.turn;
+        tic.winner = getTicWinner(tic.board);
+        if (tic.winner) {
+            refreshAllUI(); renderTicBoard();
+            if (tic.winner === 3) showVictoryModal(false);
+            else showVictoryModal(false);
+            return;
+        }
+        tic.turn = tic.turn === 1 ? 2 : 1;
+        refreshAllUI(); renderTicBoard();
+        scheduleTicAI();
+    }
+
+    function scheduleTicAI() {
+        if (tic.winner || tic.roles[tic.turn] === 'human') return;
+        const turn = tic.turn;
+        setTimeout(() => {
+            if (tic.winner || tic.turn !== turn) return;
+            const empty = tic.board.map((v, i) => v ? null : i).filter(v => v !== null);
+            if (!empty.length) return;
+            let pick = empty[Math.floor(Math.random() * empty.length)];
+            if (tic.roles[turn] === 'ai_smart') {
+                for (const index of empty) {
+                    const test = tic.board.slice();
+                    test[index] = turn;
+                    if (getTicWinner(test) === turn) { pick = index; break; }
+                    const opponent = turn === 1 ? 2 : 1;
+                    test[index] = opponent;
+                    if (getTicWinner(test) === opponent) pick = index;
+                }
+            }
+            executeTicMove(pick);
+        }, 450);
+    }
+
+    function shuffleCards(cards) {
+        for (let i = cards.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [cards[i], cards[j]] = [cards[j], cards[i]];
+        }
+        return cards;
+    }
+
+    function normalizeUnoPlayerName(value, seat) {
+        const name = String(value || '').trim().replace(/\s+/g, ' ');
+        return (name || `Spieler ${seat}`).slice(0, 20);
+    }
+
+    function initUnoGame(playerIds = [1, 2], firstTurn = playerIds[0]) {
+        const colors = ['Rot', 'Blau', 'Gelb', 'Grün'];
+        const coloredCards = colors.flatMap(color => [
+            { uno: true, color, rank: '0', type: 'number' },
+            ...['1', '2', '3', '4', '5', '6', '7', '8', '9'].flatMap(rank =>
+                Array.from({ length: 2 }, () => ({ uno: true, color, rank, type: 'number' }))
+            ),
+            ...['draw2', 'reverse', 'skip'].flatMap(type =>
+                Array.from({ length: 2 }, () => ({
+                    uno: true,
+                    color,
+                    type,
+                    rank: { draw2: '+2', reverse: '⇄', skip: '⊘' }[type]
+                }))
+            )
+        ]);
+        const wildCards = [
+            ...Array.from({ length: 4 }, () => ({ uno: true, type: 'wild', rank: 'WILD' })),
+            ...Array.from({ length: 4 }, () => ({ uno: true, type: 'wildDraw4', rank: '+4' }))
+        ];
+        uno.playerIds = playerIds.slice();
+        uno.stock = shuffleCards([...coloredCards, ...wildCards]);
+        uno.hands = Object.fromEntries(uno.playerIds.map(id => [id, uno.stock.splice(0, 7)]));
+        const firstNumber = uno.stock.findIndex(card => card.type === 'number');
+        uno.discard = [uno.stock.splice(firstNumber, 1)[0]];
+        uno.activeColor = uno.discard[0].color;
+        uno.turn = firstTurn;
+        uno.direction = 1;
+        uno.pendingWildIndex = null;
+        uno.winner = null;
+        uno.started = true;
+        uno.hostSeat = null;
+        document.getElementById('uno-color-picker').classList.add('hidden');
+    }
+
+    function initUnoLobby(hostSeat, hostName) {
+        uno.playerIds = [hostSeat];
+        uno.playerNames = { [hostSeat]: normalizeUnoPlayerName(hostName, hostSeat) };
+        uno.hands = {};
+        uno.stock = [];
+        uno.discard = [];
+        uno.turn = hostSeat;
+        uno.direction = 1;
+        uno.activeColor = null;
+        uno.roles = { [hostSeat]: 'human' };
+        uno.pendingWildIndex = null;
+        uno.winner = null;
+        uno.started = false;
+        uno.hostSeat = hostSeat;
+    }
+
+    function getNextUnoPlayer(playerId, steps = 1) {
+        const index = uno.playerIds.indexOf(playerId);
+        if (index < 0 || !uno.playerIds.length) return playerId;
+        const nextIndex = (index + uno.direction * steps % uno.playerIds.length + uno.playerIds.length) % uno.playerIds.length;
+        return uno.playerIds[nextIndex];
+    }
+
+    function canControlUno() {
+        return canActUnoTurn() && uno.roles[uno.turn] === 'human';
+    }
+
+    function canActUnoTurn() {
+        if (!uno.started || uno.winner) return false;
+        return !online.active || uno.turn === online.mySeat;
+    }
+
+    function getUnoVisibleHand() {
+        const seat = online.active ? online.mySeat : uno.turn;
+        return uno.hands[seat] || [];
+    }
+
+    function syncUnoLobbyPanel() {
+        const panel = document.getElementById('uno-lobby-panel');
+        if (!panel) return;
+        const showLobby = online.active && hub.gameType === 'uno' && !uno.started;
+        panel.classList.toggle('hidden', !showLobby);
+        if (!showLobby) return;
+
+        const seats = document.getElementById('uno-lobby-seats');
+        const hint = document.getElementById('uno-lobby-hint');
+        const start = document.getElementById('uno-lobby-start');
+        seats.textContent = `Beigetreten: ${uno.playerIds.map(id => `${uno.playerNames[id]} (Platz ${id})`).join(' · ')} · ${uno.playerIds.length}/4`;
+        const isHost = online.mySeat === uno.hostSeat;
+        start.classList.toggle('hidden', !isHost);
+        start.disabled = uno.playerIds.length < 2;
+        hint.textContent = isHost
+            ? (uno.playerIds.length < 2 ? 'Warte auf mindestens einen Mitspieler.' : 'Du kannst die Partie starten.')
+            : 'Warte, bis der Gastgeber die Partie startet.';
+    }
+
+    function renderUnoBoard() {
+        const { size } = metrics;
+        const height = metrics.height || size;
+        const unit = Math.min(size, height);
+        const viewSeat = online.active ? online.mySeat : uno.turn;
+        const hand = getUnoVisibleHand();
+        const color = {
+            Rot: '#e52521',
+            Blau: '#1976d2',
+            Gelb: '#f5b800',
+            Grün: '#2e9e44'
+        }[uno.activeColor] || '#f5b800';
+
+        ctx.clearRect(0, 0, size, height);
+        const felt = ctx.createRadialGradient(size * 0.5, height * 0.42, unit * 0.08, size * 0.5, height * 0.5, unit * 0.74);
+        felt.addColorStop(0, '#236b48');
+        felt.addColorStop(1, '#10412d');
+        ctx.fillStyle = felt;
+        ctx.fillRect(0, 0, size, height);
+
+        ctx.beginPath();
+        ctx.roundRect(size * 0.025, height * 0.025, size * 0.95, height * 0.95, unit * 0.055);
+        ctx.strokeStyle = 'rgba(255, 232, 175, 0.2)';
+        ctx.lineWidth = Math.max(1, unit * 0.006);
+        ctx.stroke();
+
+        if (!uno.started) {
+            syncUnoLobbyPanel();
+            return;
+        }
+
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fff0bd';
+        ctx.font = `900 ${Math.max(14, unit * 0.045)}px system-ui`;
+        ctx.fillText('UNO', size * 0.075, height * 0.085);
+        const opponents = uno.playerIds.filter(id => id !== viewSeat);
+        const opponentsStartX = size * 0.2;
+        const opponentsWidth = size * 0.76;
+        const seatWidth = opponentsWidth / Math.max(1, opponents.length);
+        const backW = Math.min(unit * 0.045, seatWidth * 0.12);
+        const backH = unit * 0.08;
+        opponents.forEach((opponent, opponentIndex) => {
+            const centerX = opponentsStartX + seatWidth * (opponentIndex + 0.5);
+            const backCount = (uno.hands[opponent] || []).length;
+            const visibleBacks = Math.min(backCount, 12);
+            const maxBacksWidth = seatWidth * 0.72;
+            const backStep = visibleBacks > 1
+                ? Math.min(backW + unit * 0.008, (maxBacksWidth - backW) / (visibleBacks - 1))
+                : 0;
+            const backsWidth = visibleBacks ? backW + (visibleBacks - 1) * backStep : 0;
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(255, 240, 189, 0.72)';
+            ctx.font = `700 ${Math.max(8, unit * 0.018)}px system-ui`;
+            const playerName = normalizeUnoPlayerName(uno.playerNames[opponent], opponent);
+            ctx.fillText(`${playerName}${uno.turn === opponent ? ' · AM ZUG' : ''}`, centerX, height * 0.09, seatWidth * 0.94);
+            for (let i = 0; i < visibleBacks; i++) {
+                drawCard(ctx, centerX - backsWidth / 2 + i * backStep, height * 0.12, backW, backH, { color: 'Rückseite' }, true, 0, 'UNO');
+            }
+            ctx.fillStyle = '#fff0bd';
+            ctx.font = `900 ${Math.max(9, unit * 0.022)}px system-ui`;
+            ctx.fillText(`${backCount} Karten`, centerX, height * 0.215);
+        });
+
+        ctx.beginPath();
+        ctx.roundRect(size * 0.31, height * 0.265, size * 0.38, unit * 0.07, unit * 0.035);
+        ctx.fillStyle = 'rgba(5, 28, 19, 0.46)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(size * 0.37, height * 0.3, unit * 0.018, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${Math.max(8, unit * 0.024)}px system-ui`;
+        ctx.fillText(`FARBE ${String(uno.activeColor || '').toLocaleUpperCase('de-DE')}`, size * 0.405, height * 0.3);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255, 240, 189, 0.72)';
+        ctx.font = `800 ${Math.max(8, unit * 0.022)}px system-ui`;
+        ctx.fillText('ABLAGE', size * 0.36, height * 0.375);
+        ctx.fillText('NACHZIEHEN', size * 0.575, height * 0.375);
+
+        const cardW = unit * 0.11;
+        const cardH = unit * 0.17;
+        const pileY = height * 0.39;
+        const topCard = uno.discard[uno.discard.length - 1];
+        if (topCard) drawCard(ctx, size * 0.36 - cardW / 2, pileY, cardW, cardH, topCard, false, 0, 'UNO');
+        if (uno.stock.length > 1) {
+            drawCard(ctx, size * 0.52 + unit * 0.01, pileY - unit * 0.008, cardW, cardH, { color: 'Rückseite' }, true, 0, 'UNO');
+            drawCard(ctx, size * 0.52 + unit * 0.005, pileY - unit * 0.004, cardW, cardH, { color: 'Rückseite' }, true, 0, 'UNO');
+        }
+        drawCard(ctx, size * 0.52, pileY, cardW, cardH, { color: 'Rückseite' }, true, 0, 'UNO');
+
+        ctx.fillStyle = 'rgba(255, 240, 189, 0.76)';
+        ctx.font = `700 ${Math.max(8, unit * 0.02)}px system-ui`;
+        ctx.fillText(`${uno.stock.length} KARTEN`, size * 0.575, height * 0.58);
+
+        const layout = getCardLayout(hand);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#fff0bd';
+        ctx.font = `800 ${Math.max(8, unit * 0.022)}px system-ui`;
+        const handLabel = online.active
+            ? `DEINE HAND · ${uno.turn === online.mySeat ? 'AM ZUG' : `${normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn)} ZIEHT`}`
+            : `${normalizeUnoPlayerName(uno.playerNames[viewSeat], viewSeat)} · ${uno.roles[uno.turn] === 'human' ? 'AM ZUG' : 'DENKT NACH'}`;
+        ctx.fillText(handLabel, size * 0.055, layout.y - unit * 0.045);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'rgba(255, 240, 189, 0.8)';
+        ctx.fillText(`${hand.length} KARTEN`, size * 0.945, layout.y - unit * 0.045);
+
+        hand.forEach((card, index) => {
+            const x = layout.startX + index * (layout.w + layout.gap);
+            const playable = canControlUno() && canPlayUnoCard(card);
+            if (playable) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.roundRect(x - unit * 0.006, layout.y - unit * 0.006, layout.w + unit * 0.012, layout.cardH + unit * 0.012, unit * 0.018);
+                ctx.strokeStyle = 'rgba(255, 213, 92, 0.95)';
+                ctx.lineWidth = Math.max(2, unit * 0.008);
+                ctx.shadowColor = 'rgba(255, 193, 57, 0.7)';
+                ctx.shadowBlur = unit * 0.025;
+                ctx.stroke();
+                ctx.restore();
+            }
+            drawCard(ctx, x, layout.y, layout.w, layout.cardH, card, false, 0, 'UNO');
+        });
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255, 240, 189, 0.66)';
+        ctx.font = `700 ${Math.max(8, unit * 0.021)}px system-ui`;
+        ctx.fillText('Spiele eine passende Karte oder tippe auf den Nachziehstapel', size * 0.5, height - unit * 0.07);
+        syncUnoLobbyPanel();
+    }
+
+    function initMauMauGame() {
+        const suits = ['♥', '♦', '♣', '♠'];
+        maumau.stock = shuffleCards(suits.flatMap(suit => ['7', '8', '9', '10', 'B', 'D', 'K', 'A'].map(rank => ({ suit, rank }))));
+        maumau.hands = { 1: maumau.stock.splice(0, 7), 2: maumau.stock.splice(0, 7) };
+        maumau.discard = [maumau.stock.pop()];
+        maumau.turn = 1;
+        maumau.winner = null;
+    }
+
+    function renderMauMauBoard() {
+        renderCardGameBoard('Mau-Mau', maumau.hands, maumau.stock, maumau.discard, maumau.turn);
+    }
+
+    function initRommeGame() {
+        const suits = ['♥', '♦', '♣', '♠'];
+        romme.stock = shuffleCards(suits.flatMap(suit => ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'B', 'D', 'K'].map(rank => ({ suit, rank })))
+            .concat([{ rank: 'JOKER', joker: true }, { rank: 'JOKER', joker: true }]));
+        romme.hands = { 1: romme.stock.splice(0, 10), 2: romme.stock.splice(0, 10) };
+        romme.discard = [];
+        romme.turn = 1;
+        romme.drawn = false;
+        romme.winner = null;
+    }
+
+    function renderRommeBoard() {
+        renderCardGameBoard('Rommé', romme.hands, romme.stock, romme.discard, romme.turn);
+    }
+
+    function renderCardGameBoard(title, hands, stock, discard, turn) {
+        const { size } = metrics;
+        ctx.clearRect(0, 0, size, size);
+        ctx.fillStyle = '#1f4d36';
+        ctx.fillRect(0, 0, size, size);
+
+        ctx.fillStyle = '#fcd34d';
+        ctx.font = `bold ${Math.max(13, size * 0.035)}px system-ui`;
+        ctx.textAlign = 'left';
+        ctx.fillText(title, size * 0.04, size * 0.08);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `${Math.max(11, size * 0.026)}px system-ui`;
+        ctx.fillText(`Spieler 1: ${hands[1].length}`, size * 0.25, size * 0.13);
+        ctx.fillText(`Spieler 2: ${hands[2].length}`, size * 0.75, size * 0.13);
+        if (title === 'UNO' && uno.activeColor) {
+            const activeColor = { Rot: '#e52521', Blau: '#1976d2', Gelb: '#f5b800', Grün: '#2e9e44' }[uno.activeColor];
+            ctx.fillStyle = activeColor;
+            ctx.font = `bold ${Math.max(9, size * 0.022)}px system-ui`;
+            ctx.fillText(`Farbe: ${uno.activeColor}`, size * 0.5, size * 0.18);
+        }
+
+        const top = discard[discard.length - 1];
+        const cardW = size * 0.11, cardH = size * 0.17;
+        if (top) drawCard(ctx, size * 0.48 - cardW / 2, size * 0.22, cardW, cardH, top, false, 0, title);
+        drawCard(ctx, size * 0.52, size * 0.22, cardW, cardH, { color: 'Rückseite', rank: '▣' }, true, 0, title);
+
+        const hand = hands[turn];
+        const maxW = size * 0.92;
+        const gap = Math.min(size * 0.018, maxW / Math.max(10, hand.length));
+        const w = Math.min(cardW, (maxW - gap * Math.max(0, hand.length - 1)) / Math.max(1, hand.length));
+        const startX = (size - (w * hand.length + gap * Math.max(0, hand.length - 1))) / 2;
+        const y = size * 0.66;
+        hand.forEach((card, i) => {
+            const fanAngle = (i - (hand.length - 1) / 2) * 0.018;
+            drawCard(ctx, startX + i * (w + gap), y, w, cardH, card, false, fanAngle, title);
+        });
+    }
+
+    function drawCard(context, x, y, w, h, card, back = false, angle = 0, gameTitle = '') {
+        context.save();
+        context.translate(x + w / 2, y + h / 2);
+        context.rotate(angle);
+        x = -w / 2;
+        y = -h / 2;
+
+        const radius = Math.max(4, w * 0.08);
+        const isUno = card.uno === true || (Boolean(card.color) && card.color !== 'Rückseite');
+        const isUnoBack = back && card.color === 'Rückseite' && gameTitle === 'UNO';
+        const isUnoWild = isUno && (card.type === 'wild' || card.type === 'wildDraw4');
+        const isJoker = Boolean(card.joker);
+        context.beginPath();
+        context.roundRect(x, y, w, h, radius);
+        context.shadowColor = 'rgba(0, 0, 0, 0.38)';
+        context.shadowBlur = Math.max(3, w * 0.09);
+        context.shadowOffsetX = 1;
+        context.shadowOffsetY = Math.max(2, w * 0.05);
+        context.fillStyle = back ? '#ffffff' : '#fdfbf7';
+        context.fill();
+        context.shadowColor = 'transparent';
+        context.shadowBlur = 0;
+        context.shadowOffsetX = 0;
+        context.shadowOffsetY = 0;
+
+        context.beginPath();
+        context.roundRect(x, y, w, h, radius);
+        context.lineWidth = Math.max(0.8, w * 0.018);
+        context.strokeStyle = back ? '#ffffff' : '#dcd6c8';
+        context.stroke();
+
+        if (back) {
+            context.save();
+            context.beginPath();
+            context.roundRect(x + 2, y + 2, w - 4, h - 4, Math.max(3, radius - 2));
+            context.clip();
+            context.fillStyle = isUnoBack ? '#141419' : '#1e3a8a';
+            context.fillRect(x, y, w, h);
+
+            context.strokeStyle = isUnoBack ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.2)';
+            context.lineWidth = Math.max(0.6, w * 0.012);
+            const spacing = Math.max(5, w * 0.14);
+            for (let offset = -h; offset < w + h; offset += spacing) {
+                context.beginPath();
+                context.moveTo(x + offset, y);
+                context.lineTo(x + offset - h, y + h);
+                context.stroke();
+                if (!isUnoBack) {
+                    context.beginPath();
+                    context.moveTo(x + offset, y);
+                    context.lineTo(x + offset + h, y + h);
+                    context.stroke();
+                }
+            }
+
+            if (isUnoBack) {
+                context.save();
+                context.rotate(-Math.PI / 6);
+                context.beginPath();
+                context.ellipse(0, 0, w * 0.62, h * 0.32, 0, 0, Math.PI * 2);
+                context.fillStyle = '#e52521';
+                context.fill();
+                context.rotate(Math.PI / 6);
+                context.fillStyle = '#f5b800';
+                context.font = `900 italic ${Math.max(8, w * 0.24)}px Arial, sans-serif`;
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.shadowColor = '#111111';
+                context.shadowBlur = Math.max(1, w * 0.025);
+                context.fillText('UNO', 0, 1);
+                context.restore();
+            } else {
+                context.beginPath();
+                context.roundRect(x + w * 0.12, y + h * 0.08, w * 0.76, h * 0.84, radius * 0.75);
+                context.lineWidth = Math.max(1, w * 0.035);
+                context.strokeStyle = '#93c5fd';
+                context.stroke();
+                context.beginPath();
+                context.arc(0, 0, w * 0.18, 0, Math.PI * 2);
+                context.fillStyle = '#fdfbf7';
+                context.fill();
+                context.fillStyle = '#1e3a8a';
+                context.font = `bold ${Math.max(8, w * 0.2)}px Georgia, serif`;
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillText('✦', 0, 1);
+            }
+            context.restore();
+            context.restore();
+            return;
+        }
+
+        const unoColors = {
+            Rot: '#e52521',
+            Blau: '#1976d2',
+            Gelb: '#f5b800',
+            Grün: '#2e9e44'
+        };
+        const color = isJoker
+            ? '#6b21a8'
+            : isUno
+                ? (unoColors[card.color] || '#1976d2')
+                : (card.suit === '♥' || card.suit === '♦' ? '#c9202a' : '#181a20');
+        const rank = String(card.rank || '');
+        const suit = card.suit || '';
+        const inset = Math.max(2, w * 0.07);
+
+        if (isUno) {
+            context.beginPath();
+            context.roundRect(x + inset, y + inset, w - inset * 2, h - inset * 2, radius * 0.75);
+            context.fillStyle = isUnoWild ? '#1a1a22' : color;
+            context.fill();
+
+            context.save();
+            context.rotate(-Math.PI / 6);
+            context.beginPath();
+            context.ellipse(0, 0, w * 0.62, h * 0.32, 0, 0, Math.PI * 2);
+            if (isUnoWild) {
+                context.clip();
+                const wildColors = ['#e52521', '#1976d2', '#f5b800', '#2e9e44'];
+                const wedgeRadius = Math.max(w * 0.62, h * 0.32) * 1.5;
+                wildColors.forEach((wildColor, index) => {
+                    const startAngle = -Math.PI / 2 + index * Math.PI / 2;
+                    context.beginPath();
+                    context.moveTo(0, 0);
+                    context.arc(0, 0, wedgeRadius, startAngle, startAngle + Math.PI / 2);
+                    context.closePath();
+                    context.fillStyle = wildColor;
+                    context.fill();
+                });
+                context.beginPath();
+                context.ellipse(0, 0, w * 0.62, h * 0.32, 0, 0, Math.PI * 2);
+                context.strokeStyle = '#ffffff';
+                context.lineWidth = Math.max(1, w * 0.035);
+                context.stroke();
+            } else {
+                context.fillStyle = '#ffffff';
+                context.fill();
+                context.strokeStyle = 'rgba(0,0,0,0.08)';
+                context.lineWidth = Math.max(0.7, w * 0.025);
+                context.stroke();
+            }
+            context.restore();
+
+            const cornerRank = card.type === 'wild' ? 'W' : rank;
+            const centerRank = card.type === 'draw2' ? '+2'
+                : card.type === 'reverse' ? '⇄'
+                    : card.type === 'skip' ? '⊘'
+                        : card.type === 'wild' ? 'WILD'
+                            : card.type === 'wildDraw4' ? '+4' : rank;
+            const drawUnoCorner = (cx, cy, upsideDown) => {
+                context.save();
+                context.translate(cx, cy);
+                if (upsideDown) context.rotate(Math.PI);
+                context.fillStyle = '#ffffff';
+                context.strokeStyle = '#111111';
+                context.lineWidth = Math.max(0.6, w * 0.012);
+                context.font = `italic 900 ${Math.max(8, w * 0.17)}px Arial, sans-serif`;
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.strokeText(cornerRank, 0, 0);
+                context.fillText(cornerRank, 0, 0);
+                context.restore();
+            };
+            drawUnoCorner(x + w * 0.15, y + h * 0.105, false);
+            drawUnoCorner(x + w * 0.85, y + h * 0.895, true);
+
+            context.fillStyle = isUnoWild ? '#ffffff' : color;
+            context.strokeStyle = '#111111';
+            context.lineWidth = Math.max(1, w * 0.035);
+            const centerSize = centerRank.length > 3 ? 0.27 : centerRank.length > 1 ? 0.43 : 0.62;
+            context.font = `italic 900 ${Math.max(11, w * centerSize)}px Arial, sans-serif`;
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            context.strokeText(centerRank, 0, 1);
+            context.fillText(centerRank, 0, 1);
+        } else {
+            context.beginPath();
+            context.roundRect(x + w * 0.16, y + h * 0.09, w * 0.68, h * 0.82, radius * 0.55);
+            context.lineWidth = Math.max(0.6, w * 0.012);
+            context.strokeStyle = 'rgba(0,0,0,0.08)';
+            context.stroke();
+
+            const drawCorner = (cx, cy, upsideDown) => {
+                context.save();
+                context.translate(cx, cy);
+                if (upsideDown) context.rotate(Math.PI);
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillStyle = color;
+                if (isJoker) {
+                    context.font = `800 ${Math.max(4, w * 0.07)}px system-ui, sans-serif`;
+                    'JOKER'.split('').forEach((letter, index) => {
+                        context.fillText(letter, 0, (index - 2) * h * 0.038);
+                    });
+                    context.restore();
+                    return;
+                }
+                context.font = `bold ${Math.max(7, w * 0.2)}px Georgia, serif`;
+                context.fillText(rank, 0, -h * 0.025);
+                context.font = `${Math.max(7, w * 0.18)}px Georgia, serif`;
+                context.fillText(suit, 0, h * 0.105);
+                context.restore();
+            };
+            drawCorner(x + w * 0.17, y + h * 0.11, false);
+            drawCorner(x + w * 0.83, y + h * 0.89, true);
+
+            if (isJoker) {
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillStyle = color;
+                context.font = `bold ${Math.max(17, w * 0.5)}px Georgia, serif`;
+                context.fillText('★', 0, -h * 0.04);
+                context.font = `700 ${Math.max(6, w * 0.09)}px system-ui, sans-serif`;
+                context.fillText('JOKER', 0, h * 0.16);
+            } else if (gameTitle === 'Mau-Mau' && ['7', '8', 'B', 'A'].includes(rank)) {
+                const actionSymbol = rank === 'B' ? `♞${suit}` : suit;
+                const effect = { '7': '+2 Ziehen', '8': 'Aussetzen', B: 'Wunsch', A: 'Nochmal' }[rank];
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillStyle = color;
+                context.font = `bold ${Math.max(15, w * 0.42)}px Georgia, serif`;
+                context.fillText(actionSymbol, 0, -h * 0.035);
+                context.font = `600 ${Math.max(5, w * 0.09)}px system-ui, sans-serif`;
+                context.fillText(effect, 0, h * 0.16);
+            } else if (/^\d+$/.test(rank) && Number(rank) >= 2 && Number(rank) <= 10) {
+                const count = Number(rank);
+                const rows = Math.ceil(count / 2);
+                const pipSize = Math.max(7, Math.min(w * 0.23, h * 0.11));
+                context.fillStyle = color;
+                context.font = `${pipSize}px Georgia, serif`;
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                for (let i = 0; i < rows; i++) {
+                    const py = y + h * (0.29 + (rows === 1 ? 0 : (0.42 * i) / (rows - 1)));
+                    context.fillText(suit, x + w * 0.34, py);
+                    if (i * 2 + 1 < count) context.fillText(suit, x + w * 0.66, py);
+                }
+                if (count % 2 === 1 && count > 1) {
+                    context.fillText(suit, x + w * 0.5, y + h * 0.5);
+                }
+            } else {
+                const courtSymbol = { B: '♞', D: '♛', K: '♚', A: '✦' }[rank];
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillStyle = color;
+                context.font = `bold ${Math.max(15, w * 0.42)}px Georgia, serif`;
+                context.fillText(courtSymbol ? `${courtSymbol}${suit}` : suit || '♠', 0, -h * 0.035);
+                if (courtSymbol) {
+                    context.font = `600 ${Math.max(5, w * 0.075)}px system-ui, sans-serif`;
+                    context.fillText(({ B: 'Bube', D: 'Dame', K: 'König', A: 'Ass' })[rank], 0, h * 0.16);
+                }
+            }
+        }
+        context.restore();
+    }
+
+    function canPlayCard(card, top) {
+        if (!top) return true;
+        if (card.rank === top.rank) return true;
+        if (card.suit && top.suit) return card.suit === top.suit;
+        return card.color && top.color ? card.color === top.color : false;
+    }
+
+    function canPlayUnoCard(card) {
+        if (!card || !uno.discard.length) return false;
+        if (card.type === 'wild') return true;
+        if (card.type === 'wildDraw4') {
+            return !uno.hands[uno.turn].some(handCard => handCard.color === uno.activeColor);
+        }
+        const top = uno.discard[uno.discard.length - 1];
+        return card.color === uno.activeColor || card.rank === top.rank;
+    }
+
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+}
+
+let wakeLock = null;
+async function requestScreenWakeLock() {
+    try {
+        if ('wakeLock' in navigator && !wakeLock) {
+            wakeLock = await navigator.wakeLock.request('screen');
+            wakeLock.addEventListener('release', () => { wakeLock = null; });
+        }
+    } catch (_) {}
+}
+
+let unoOrientationRequestId = 0;
+let unoOrientationNoticeTimer = null;
+
+function hideUnoOrientationNotice() {
+    if (unoOrientationNoticeTimer !== null) {
+        clearTimeout(unoOrientationNoticeTimer);
+        unoOrientationNoticeTimer = null;
+    }
+    document.getElementById('uno-orientation-notice').classList.add('hidden');
+}
+
+function showUnoOrientationNotice(message) {
+    const notice = document.getElementById('uno-orientation-notice');
+    notice.textContent = message;
+    notice.classList.remove('hidden');
+    if (unoOrientationNoticeTimer !== null) clearTimeout(unoOrientationNoticeTimer);
+    unoOrientationNoticeTimer = setTimeout(hideUnoOrientationNotice, 6000);
+}
+
+function releaseUnoOrientation() {
+    unoOrientationRequestId++;
+    const orientation = window.screen && window.screen.orientation;
+    if (orientation && typeof orientation.unlock === 'function') {
+        try {
+            orientation.unlock();
+        } catch (error) {
+            console.warn('Die Bildschirmausrichtung konnte nicht freigegeben werden.', error);
+        }
+    }
+    hideUnoOrientationNotice();
+}
+
+function requestUnoLandscape() {
+    if (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) return;
+
+    const orientation = window.screen && window.screen.orientation;
+    if (!orientation || typeof orientation.lock !== 'function') {
+        showUnoOrientationNotice('Automatische Drehung nicht verfügbar – bitte Gerät ins Querformat drehen.');
+        return;
+    }
+
+    const requestId = ++unoOrientationRequestId;
+    try {
+        orientation.lock('landscape').then(() => {
+            if (requestId !== unoOrientationRequestId || hub.view !== 'GAME' || hub.gameType !== 'uno') {
+                try {
+                    orientation.unlock();
+                } catch (error) {
+                    console.warn('Die Bildschirmausrichtung konnte nicht freigegeben werden.', error);
+                }
+                return;
+            }
+            hideUnoOrientationNotice();
+        }).catch(error => {
+            console.warn('Das Smartphone konnte nicht automatisch ins Querformat wechseln.', error);
+            if (requestId === unoOrientationRequestId && hub.view === 'GAME' && hub.gameType === 'uno') {
+                showUnoOrientationNotice('Automatische Drehung nicht verfügbar – bitte Gerät ins Querformat drehen.');
+            }
+        });
+    } catch (error) {
+        console.warn('Das Smartphone konnte nicht automatisch ins Querformat wechseln.', error);
+        showUnoOrientationNotice('Automatische Drehung nicht verfügbar – bitte Gerät ins Querformat drehen.');
+    }
+}
+
+// --- 1. WEB AUDIO SYNTHESIZER ---
+class SoundFX {
+    constructor() {
+        this.enabled = true;
+        this.ctx = null;
+    }
+
+    ensureContext() {
+        if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    }
+
+    tone(freq, type, duration, gainVal = 0.14, delay = 0) {
+        if (!this.enabled) return;
+        try {
+            this.ensureContext();
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime + delay;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(gainVal, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + duration);
+        } catch (_) {}
+    }
+
+    diceRoll() {
+        for (let i = 0; i < 6; i++) {
+            this.tone(170 + Math.random() * 150, 'triangle', 0.045, 0.12, i * 0.065);
+        }
+    }
+
+    sixRolled() {
+        this.tone(523.25, 'sine', 0.13, 0.18, 0);
+        this.tone(659.25, 'sine', 0.13, 0.18, 0.09);
+        this.tone(783.99, 'sine', 0.24, 0.22, 0.18);
+    }
+
+    step() {
+        this.tone(360, 'sine', 0.06, 0.1, 0);
+    }
+
+    capture() {
+        this.tone(330, 'sawtooth', 0.11, 0.2, 0);
+        this.tone(220, 'sawtooth', 0.14, 0.2, 0.09);
+        this.tone(135, 'sawtooth', 0.26, 0.22, 0.18);
+    }
+
+    goalOrKing() {
+        this.tone(587.33, 'triangle', 0.14, 0.16, 0);
+        this.tone(880.00, 'triangle', 0.25, 0.2, 0.11);
+    }
+
+    victory() {
+        [523.25, 659.25, 783.99, 1046.50].forEach((f, idx) => {
+            this.tone(f, 'triangle', 0.28, 0.22, idx * 0.13);
+        });
+    }
+}
+
+const sfx = new SoundFX();
+
+function toggleSound() {
+    sfx.enabled = !sfx.enabled;
+    document.getElementById('sound-icon').textContent = sfx.enabled ? '🔊' : '🔇';
+    document.getElementById('sound-text').textContent = sfx.enabled ? 'Ton' : 'Stumm';
+    if (sfx.enabled) sfx.step();
+}
+
+// --- 2. HUB-ZUSTAND & SUPABASE MULTIPLAYER ---
+const hub = {
+    view: 'HOME', // 'HOME' | 'GAME'
+    gameType: null, // 'madn' | 'muehle' | 'dame'
+    setupGameType: 'madn',
+    particles: [],
+    pulseTime: 0
+};
+
+let sbClient = null;
+let onlineSyncTimer = null;
+let lastOnlineVersion = 0;
+const online = {
+    active: false,
+    roomCode: null,
+    mySeat: 0
+};
+
+const SUPABASE_URL = 'https://hxkrsgbifvnidojuadqa.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_Okz1BAvpW8Stqq-kYvavkg_o9O0Q4tr';
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function initSupabase() {
+    if (!window.supabase) return false;
+    sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    return true;
+}
+
+function startOnlineSync() {
+    if (onlineSyncTimer) clearInterval(onlineSyncTimer);
+    onlineSyncTimer = setInterval(syncOnlineStateNow, 1500);
+}
+
+function generateRoomCode() {
+    if (!window.crypto || !window.crypto.getRandomValues) {
+        throw new Error('Dieser Browser kann keinen sicheren Raum-Code erzeugen.');
+    }
+    const bytes = new Uint8Array(8);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, byte => ROOM_CODE_ALPHABET[byte & 31]).join('');
+}
+
+function normalizeRoomCode(value) {
+    const code = String(value || '').trim().replace(/[\s-]/g, '');
+    return /^[0-9a-f]{24}$/i.test(code) ? code.toLowerCase() : code.toUpperCase();
+}
+
+function isValidRoomCode(code) {
+    return /^[A-HJ-NP-Z2-9]{8}$/.test(code) || /^[0-9a-f]{24}$/.test(code);
+}
+
+function formatRoomCode(code) {
+    return /^[A-HJ-NP-Z2-9]{8}$/.test(code)
+        ? `${code.slice(0, 4)}-${code.slice(4)}`
+        : code;
+}
+
+function showOnlineError(message) {
+    const text = `Online-Synchronisierung fehlgeschlagen: ${message}`;
+    const messageEl = document.getElementById('online-status-msg');
+    if (messageEl) messageEl.textContent = text;
+    if (hub.view === 'GAME') {
+        document.getElementById('status-badge').textContent = 'Sync-Fehler';
+        document.getElementById('status-badge').className = 'badge-pill alert';
+        document.getElementById('board-subhint').textContent = text;
+    }
+    console.error(text);
+}
+
+function buildStatePayload() {
+    if (hub.gameType === 'uno') {
+        return {
+            gameType: 'uno',
+            playerIds: uno.playerIds,
+            playerNames: uno.playerNames,
+            hands: uno.hands,
+            stock: uno.stock,
+            discard: uno.discard,
+            turn: uno.turn,
+            direction: uno.direction,
+            activeColor: uno.activeColor,
+            roles: uno.roles,
+            started: uno.started,
+            hostSeat: uno.hostSeat,
+            winner: uno.winner
+        };
+    }
+    if (hub.gameType === 'madn') {
+        return {
+            gameType: 'madn',
+            players: madn.players,
+            currentIdx: madn.currentIdx,
+            dice: madn.dice,
+            rollsUsed: madn.rollsUsed,
+            phase: madn.phase,
+            rankings: madn.rankings.map(p => p.id),
+            rules: madn.rules
+        };
+    }
+    if (hub.gameType === 'muehle') {
+        return {
+            gameType: 'muehle',
+            board: muehle.board,
+            turn: muehle.turn,
+            phase: muehle.phase,
+            stage: muehle.stage,
+            unplaced: muehle.unplaced,
+            roles: muehle.roles,
+            selectedNode: muehle.selectedNode,
+            lastMillNodes: muehle.lastMillNodes,
+            winner: muehle.winner,
+            winReason: muehle.winReason
+        };
+    }
+    return {
+        gameType: 'dame',
+        board: dame.board,
+        turn: dame.turn,
+        phase: dame.phase,
+        roles: dame.roles,
+        selected: dame.selected,
+        forcedChainPos: dame.forcedChainPos,
+        winner: dame.winner,
+        winReason: dame.winReason
+    };
+}
+
+function applyRemotePayload(payload) {
+    if (!payload || !payload.gameType) return;
+    hub.gameType = payload.gameType;
+    enterGameView();
+
+    if (payload.gameType === 'uno') {
+        applyUnoRemote(payload);
+    } else if (payload.gameType === 'madn') {
+        applyMadnRemote(payload);
+    } else if (payload.gameType === 'muehle') {
+        applyMuehleRemote(payload);
+    } else if (payload.gameType === 'dame') {
+        applyDameRemote(payload);
+    }
+}
+
+function applyUnoRemote(payload) {
+    const playerIds = Array.isArray(payload.playerIds) ? payload.playerIds : [];
+    const hasValidSeats = playerIds.length >= 1
+        && playerIds.length <= 4
+        && playerIds.every(id => Number.isInteger(id) && id >= 1 && id <= 4)
+        && new Set(playerIds).size === playerIds.length;
+    const receivedNames = payload.playerNames && typeof payload.playerNames === 'object'
+        ? payload.playerNames
+        : {};
+    const hasValidState = payload.started === false
+        ? payload.hands && typeof payload.hands === 'object'
+            && Array.isArray(payload.stock) && Array.isArray(payload.discard)
+            && payload.roles && typeof payload.roles === 'object'
+        : payload.started === true
+            && payload.hands && typeof payload.hands === 'object'
+            && playerIds.every(id => Array.isArray(payload.hands[id]))
+            && Array.isArray(payload.stock) && Array.isArray(payload.discard) && payload.discard.length > 0
+            && payload.roles && typeof payload.roles === 'object'
+            && ['Rot', 'Blau', 'Gelb', 'Grün'].includes(payload.activeColor);
+    if (!hasValidSeats || !hasValidState || !playerIds.includes(payload.turn)
+        || (payload.direction !== 1 && payload.direction !== -1)
+        || (payload.hostSeat !== null && !playerIds.includes(payload.hostSeat))) {
+        showOnlineError('Der UNO-Raum enthält einen ungültigen Spielzustand.');
+        return;
+    }
+
+    uno.playerIds = playerIds;
+    uno.playerNames = Object.fromEntries(playerIds.map(id => [
+        id,
+        normalizeUnoPlayerName(receivedNames[id], id)
+    ]));
+    uno.hands = payload.hands;
+    uno.stock = payload.stock;
+    uno.discard = payload.discard;
+    uno.turn = payload.turn;
+    uno.direction = payload.direction;
+    uno.activeColor = payload.activeColor || null;
+    uno.roles = payload.roles;
+    uno.started = payload.started;
+    uno.hostSeat = payload.hostSeat;
+    uno.winner = playerIds.includes(payload.winner) ? payload.winner : null;
+    uno.pendingWildIndex = null;
+    document.getElementById('uno-color-picker').classList.add('hidden');
+    refreshAllUI();
+    renderUnoBoard();
+    if (uno.winner) showVictoryModal(false);
+}
+
+async function pushOnlineState() {
+    if (!online.active || !sbClient || !online.roomCode || !hub.gameType) return;
+    try {
+        const { data, error } = await sbClient.rpc('update_madn_game', {
+            p_room_code: online.roomCode,
+            p_state: buildStatePayload()
+        });
+        if (error) {
+            showOnlineError(error.message);
+            return;
+        }
+        if (!data) {
+            showOnlineError('Der Raum wurde nicht gefunden.');
+            return;
+        }
+        lastOnlineVersion = data.version;
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    }
+}
+
+async function syncOnlineStateNow() {
+    if (!online.active || !sbClient || !online.roomCode) return;
+    try {
+        const { data, error } = await sbClient.rpc('get_madn_game', {
+            p_room_code: online.roomCode
+        });
+        if (error) {
+            showOnlineError(error.message);
+            return;
+        }
+        if (!data) {
+            showOnlineError('Der Raum wurde nicht gefunden.');
+            return;
+        }
+        if (data.version > lastOnlineVersion && data.state) {
+            lastOnlineVersion = data.version;
+            applyRemotePayload(data.state);
+        }
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    }
+}
+
+async function createOnlineRoom() {
+    const msg = document.getElementById('online-status-msg');
+    if (!initSupabase()) {
+        msg.textContent = 'Supabase konnte nicht geladen werden. Bitte prüfe deine Internetverbindung.';
+        return;
+    }
+
+    const gType = hub.setupGameType;
+    const mySeat = parseInt(document.getElementById('online-seat-select').value, 10);
+    const playerName = gType === 'uno'
+        ? normalizeUnoPlayerName(document.getElementById('uno-online-player-name').value, mySeat)
+        : '';
+    hub.gameType = gType;
+    initGameForOnlineCreate(gType, mySeat, playerName);
+
+    let roomCode;
+    let data;
+    let error;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+            roomCode = generateRoomCode();
+        } catch (generationError) {
+            msg.textContent = generationError.message;
+            return;
+        }
+        msg.textContent = `Erstelle Raum ${formatRoomCode(roomCode)}...`;
+        const result = await sbClient.rpc('create_madn_game', {
+            p_room_code: roomCode,
+            p_state: buildStatePayload()
+        });
+        data = result.data;
+        error = result.error;
+        if (!error || error.code !== '23505') break;
+    }
+
+    if (error || !data || !data.version) {
+        msg.textContent = error ? `Fehler: ${error.message}` : 'Der Raum konnte nicht angelegt werden.';
+        return;
+    }
+
+    lastOnlineVersion = data.version;
+    online.active = true;
+    online.roomCode = roomCode;
+    online.mySeat = mySeat;
+    startOnlineSync();
+    requestScreenWakeLock();
+
+    closeSetupModal();
+    enterGameView();
+    document.getElementById('game-log').innerHTML = '';
+    logEvent(`🌐 Raum ${formatRoomCode(roomCode)} erstellt.`, '#86efac');
+    updateBoardDimensions();
+    refreshAllUI();
+    if (gType === 'uno') renderUnoBoard();
+}
+
+async function joinOnlineRoom() {
+    const msg = document.getElementById('online-status-msg');
+    if (!initSupabase()) {
+        msg.textContent = 'Supabase konnte nicht geladen werden. Bitte prüfe deine Internetverbindung.';
+        return;
+    }
+
+    const roomCode = normalizeRoomCode(document.getElementById('online-join-code').value);
+    let mySeat = parseInt(document.getElementById('online-seat-select').value, 10);
+    const playerNameInput = document.getElementById('uno-online-player-name');
+    if (!isValidRoomCode(roomCode)) {
+        msg.textContent = 'Bitte einen gültigen 8-stelligen Raum-Code oder einen alten 24-stelligen Code eingeben.';
+        return;
+    }
+
+    msg.textContent = `Suche Raum ${formatRoomCode(roomCode)}...`;
+    const { data, error } = await sbClient.rpc('get_madn_game', {
+        p_room_code: roomCode
+    });
+
+    if (error || !data || !data.state) {
+        msg.textContent = error ? `Fehler: ${error.message}` : 'Raum nicht gefunden.';
+        return;
+    }
+
+    if (data.state.gameType === 'uno') {
+        const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
+        if (occupiedSeats.includes(mySeat)) {
+            const freeSeat = [1, 2, 3, 4].find(seat => !occupiedSeats.includes(seat));
+            if (!freeSeat) {
+                msg.textContent = 'Alle vier UNO-Plätze sind bereits belegt.';
+                return;
+            }
+            mySeat = freeSeat;
+            document.getElementById('online-seat-select').value = String(freeSeat);
+            if (playerNameInput.dataset.customized !== 'true') {
+                playerNameInput.value = `Spieler ${freeSeat}`;
+            }
+        }
+        const { data: joined, error: joinError } = await sbClient.rpc('join_uno_game', {
+            p_room_code: roomCode,
+            p_seat: mySeat,
+            p_name: normalizeUnoPlayerName(playerNameInput.value, mySeat)
+        });
+        if (joinError || !joined || !joined.state) {
+            msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der UNO-Platz konnte nicht reserviert werden.';
+            return;
+        }
+        online.active = true;
+        online.roomCode = roomCode;
+        online.mySeat = mySeat;
+        lastOnlineVersion = joined.version;
+        applyRemotePayload(joined.state);
+    } else {
+        online.active = true;
+        online.roomCode = roomCode;
+        online.mySeat = mySeat;
+        lastOnlineVersion = data.version;
+        applyRemotePayload(data.state);
+    }
+    if (data.state.gameType === 'madn') {
+        ensureMadnSeatJoined(mySeat);
+        await pushOnlineState();
+    }
+    startOnlineSync();
+    requestScreenWakeLock();
+
+    closeSetupModal();
+    logEvent(`🌐 Raum ${formatRoomCode(roomCode)} beigetreten.`, '#86efac');
+    updateBoardDimensions();
+    refreshAllUI();
+}
+
+async function shareOnlineRoom() {
+    if (!online.roomCode) return;
+    const formattedCode = formatRoomCode(online.roomCode);
+    const text = `Spiel mit mir in der Spielesammlung! Raum-Code: ${formattedCode}`;
+    if (navigator.share) {
+        try {
+            await navigator.share({ title: 'Spielesammlung', text, url: window.location.href });
+            return;
+        } catch (_) {}
+    }
+    try {
+        await navigator.clipboard.writeText(text);
+        alert(`Raum-Code kopiert: ${formattedCode}`);
+    } catch (_) {
+        alert(`Raum-Code: ${formattedCode}`);
+    }
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        requestScreenWakeLock();
+        if (online.active) syncOnlineStateNow();
+    }
+});
+
+// --- 3. NAVIGATION, MODALS & REGELTEXTE ---
+const GAME_INFO = {
+    madn: {
+        title: 'Mensch ärgere dich nicht',
+        icon: '🎲',
+        rules: [
+            '<p><strong>Ziel:</strong> Alle 4 Figuren aus dem Haus einmal um den 40-Felder-Rundkurs ins Ziel bringen.</p>',
+            '<p><strong>Herauskommen & 6:</strong> Bei einer 6 muss eine Figur aus dem Haus auf das Startfeld (falls frei) und du bekommst einen Bonuswurf. Ohne Figur auf dem Rundkurs darfst du bis zu 3× würfeln.</p>',
+            '<p><strong>Schlagen & Ziel:</strong> Landest du auf einem Gegner, fliegt er ins Haus zurück. Im Zielbereich darfst du nicht überspringen und musst exakt ins Ziel ziehen.</p>'
+        ]
+    },
+    muehle: {
+        title: 'Mühle',
+        icon: '⚪',
+        rules: [
+            '<p><strong>Setzphase:</strong> Weiß und Schwarz setzen abwechselnd je 9 Steine auf freie Schnittpunkte.</p>',
+            '<p><strong>Mühle & Schlagen:</strong> 3 eigene Steine in einer Linie bilden eine Mühle und erlauben das Entfernen eines gegnerischen Steins (geschlossene Mühlen nur, wenn kein freier Stein übrig ist).</p>',
+            '<p><strong>Ziehen & Springen:</strong> Danach ziehen Steine auf freie Nachbarfelder; bei genau 3 Steinen darfst du auf jedes freie Feld springen.</p>'
+        ]
+    },
+    dame: {
+        title: 'Dame',
+        icon: '👑',
+        rules: [
+            '<p><strong>Brett & Ziehen:</strong> Auf dem 8×8-Brett ziehen Steine diagonal vorwärts auf dunkle Felder.</p>',
+            '<p><strong>Schlagzwang & Mehrfachschlag:</strong> Kann geschlagen werden, muss geschlagen werden. Ist nach einem Schlag ein weiterer Schlag möglich, musst du weiterschlagen.</p>',
+            '<p><strong>Dame (Krone):</strong> Erreicht ein Stein die letzte gegnerische Reihe, wird er zur Dame und darf über beliebig viele freie Felder diagonal vor- und rückwärts ziehen und schlagen.</p>'
+        ]
+    },
+    tic: {
+        title: 'Tic-Tac-Toe',
+        icon: '❌',
+        rules: [
+            '<p><strong>Ziel:</strong> Bringe drei eigene Zeichen in eine waagerechte, senkrechte oder diagonale Reihe.</p>',
+            '<p><strong>Zug:</strong> Spieler setzen abwechselnd X oder O in ein freies Feld.</p>'
+        ]
+    },
+    uno: {
+        title: 'UNO',
+        icon: '🃏',
+        rules: [
+            '<p><strong>Karten legen:</strong> Lege eine Karte ab, wenn Farbe oder Symbol zur obersten Karte passt. Farbwahlkarten passen immer.</p>',
+            '<p><strong>Aktionskarten:</strong> Aussetzen überspringt den nächsten Spieler. Richtungswechsel dreht bei 3–4 Spielern die Spielrichtung um und wirkt bei 2 Spielern wie Aussetzen. Bei +2 oder +4 zieht der nächste Spieler die Karten und setzt aus.</p>',
+            '<p><strong>Farbwahl:</strong> Wähle nach einer Farbwahl- oder +4-Karte die nächste Farbe. +4 darf nur gelegt werden, wenn du keine Karte in der aktuellen Farbe hast.</p>',
+            '<p><strong>Ziel:</strong> Spiele mit 2–4 Personen. Wer zuerst alle Karten abgelegt hat, gewinnt. Wenn du nicht legen kannst, ziehst du eine Karte und der Zug wechselt.</p>'
+        ]
+    },
+    romme: {
+        title: 'Rommé',
+        icon: '🂡',
+        rules: [
+            '<p><strong>Ziel:</strong> Spiele alle Karten als Reihen oder Gruppen aus oder lege alle Karten ab.</p>',
+            '<p><strong>Züge:</strong> Ziehe eine Karte, wähle eine Karte zum Ablegen und bilde passende Dreiergruppen oder aufeinanderfolgende Karten einer Farbe.</p>'
+        ]
+    },
+    maumau: {
+        title: 'Mau-Mau',
+        icon: '🎴',
+        rules: [
+            '<p><strong>Karten legen:</strong> Lege eine Karte ab, wenn Farbe oder Wert zur Ablagekarte passt.</p>',
+            '<p><strong>Ziel:</strong> Wer seine letzte Karte ablegt, gewinnt. Passt keine Karte, wird eine Karte gezogen.</p>'
+        ]
+    },
+    slf: {
+        title: 'Stadt-Land-Fluss',
+        icon: '🌍',
+        rules: [
+            '<p><strong>Buchstabe:</strong> Für jede Runde wird zufällig ein Startbuchstabe gewählt.</p>',
+            '<p><strong>Kategorien:</strong> Trage Begriffe ein und stoppe die Runde, wenn beide Spieler fertig sind.</p>',
+            '<p><strong>Punkte:</strong> Ein einzigartiger Begriff bringt einen Punkt.</p>'
+        ]
+    }
+};
+
+const GAME_CARD_ORDER = Array.from(document.querySelectorAll('.game-card[data-game-id]'));
+const GAME_FAVORITES_KEY = 'spielesammlung.favoriten.v1';
+const RECENT_GAMES_KEY = 'spielesammlung.zuletzt.v1';
+let favoriteGameIds = loadGameCollection(GAME_FAVORITES_KEY, 'Favoriten');
+let recentGameIds = loadGameCollection(RECENT_GAMES_KEY, 'Verlauf');
+let activeGameFilter = 'all';
+
+function showGameCollectionMessage(message) {
+    const status = document.getElementById('game-collection-message');
+    status.textContent = message;
+    status.classList.remove('hidden');
+}
+
+function loadGameCollection(key, label) {
+    let stored;
+    try {
+        stored = localStorage.getItem(key);
+        if (stored === null) return [];
+        const values = JSON.parse(stored);
+        if (!Array.isArray(values)) throw new TypeError('Expected a list of game IDs.');
+        return Array.from(new Set(values.filter(id => Object.prototype.hasOwnProperty.call(GAME_INFO, id))));
+    } catch (error) {
+        console.error(`Die gespeicherten ${label} konnten nicht geladen werden.`, error);
+        showGameCollectionMessage(`${label} konnten nicht geladen werden. Der Browser-Speicher ist möglicherweise nicht verfügbar.`);
+        return [];
+    }
+}
+
+function saveGameCollection(key, values, label) {
+    try {
+        localStorage.setItem(key, JSON.stringify(values));
+        return true;
+    } catch (error) {
+        console.error(`Die ${label} konnten nicht gespeichert werden.`, error);
+        showGameCollectionMessage(`${label} konnten nicht gespeichert werden. Bitte prüfe die Browserspeicher-Einstellungen.`);
+        return false;
+    }
+}
+
+function renderGameCollection() {
+    const searchInput = document.getElementById('game-search');
+    const searchQuery = searchInput.value.trim().toLocaleLowerCase('de');
+    document.getElementById('clear-game-search').classList.toggle('hidden', !searchQuery);
+
+    document.querySelectorAll('.collection-filter').forEach(button => {
+        const isActive = button.dataset.filter === activeGameFilter;
+        button.classList.toggle('active', isActive);
+        button.setAttribute('aria-pressed', String(isActive));
+    });
+
+    GAME_CARD_ORDER.forEach(card => {
+        const gameId = card.dataset.gameId;
+        const isFavorite = favoriteGameIds.includes(gameId);
+        const isRecent = recentGameIds.includes(gameId);
+        const favoriteButton = card.querySelector('.game-favorite-toggle');
+        favoriteButton.setAttribute('aria-pressed', String(isFavorite));
+        const gameTitle = card.querySelector('.game-card-title').textContent;
+        favoriteButton.setAttribute('aria-label', isFavorite
+            ? `${gameTitle} aus Favoriten entfernen`
+            : `${gameTitle} zu Favoriten hinzufügen`);
+        favoriteButton.firstElementChild.textContent = isFavorite ? '★' : '☆';
+        card.querySelector('.game-card-recent').classList.toggle('hidden', !isRecent);
+
+        const searchableText = [
+            card.querySelector('.game-card-title').textContent,
+            card.querySelector('.game-card-meta').textContent,
+            card.querySelector('.game-card-desc').textContent
+        ].join(' ').toLocaleLowerCase('de');
+        const matchesSearch = !searchQuery || searchableText.includes(searchQuery);
+        const matchesFilter = activeGameFilter === 'all'
+            || card.dataset.gameCategory === activeGameFilter
+            || (activeGameFilter === 'favorites' && isFavorite)
+            || (activeGameFilter === 'recent' && isRecent);
+        card.classList.toggle('hidden', !(matchesSearch && matchesFilter));
+    });
+
+    const cardGrid = document.querySelector('.game-cards-grid');
+    const orderedCards = activeGameFilter === 'recent'
+        ? [...GAME_CARD_ORDER].sort((a, b) => recentGameIds.indexOf(a.dataset.gameId) - recentGameIds.indexOf(b.dataset.gameId))
+        : GAME_CARD_ORDER;
+    orderedCards.forEach(card => cardGrid.appendChild(card));
+
+    const visibleCount = GAME_CARD_ORDER.filter(card => !card.classList.contains('hidden')).length;
+    document.getElementById('collection-count').textContent = `${visibleCount} ${visibleCount === 1 ? 'Spiel' : 'Spiele'}`;
+
+    const emptyState = document.getElementById('game-empty-state');
+    emptyState.textContent = activeGameFilter === 'recent' && recentGameIds.length === 0
+        ? 'Du hast noch kein Spiel gestartet.'
+        : activeGameFilter === 'favorites' && favoriteGameIds.length === 0
+            ? 'Markiere ein Spiel mit ☆, um es hier wiederzufinden.'
+            : 'Keine passenden Spiele gefunden. Ändere Suche oder Filter.';
+    emptyState.classList.toggle('hidden', visibleCount > 0);
+}
+
+function setGameFilter(filter) {
+    activeGameFilter = filter;
+    renderGameCollection();
+    const filterList = document.querySelector('.collection-filters');
+    const selectedButton = filterList.querySelector(`[data-filter="${filter}"]`);
+    if (selectedButton) {
+        const listRect = filterList.getBoundingClientRect();
+        const buttonRect = selectedButton.getBoundingClientRect();
+        filterList.scrollLeft += buttonRect.left - listRect.left - (listRect.width - buttonRect.width) / 2;
+    }
+}
+
+function clearGameSearch() {
+    document.getElementById('game-search').value = '';
+    renderGameCollection();
+    document.getElementById('game-search').focus();
+}
+
+function toggleGameFavorite(event, gameId) {
+    event.stopPropagation();
+    if (!Object.prototype.hasOwnProperty.call(GAME_INFO, gameId)) return;
+    favoriteGameIds = favoriteGameIds.includes(gameId)
+        ? favoriteGameIds.filter(id => id !== gameId)
+        : [...favoriteGameIds, gameId];
+    if (saveGameCollection(GAME_FAVORITES_KEY, favoriteGameIds, 'Favoriten')) {
+        document.getElementById('game-collection-message').classList.add('hidden');
+    }
+    renderGameCollection();
+}
+
+function recordRecentlyPlayed(gameId) {
+    if (!Object.prototype.hasOwnProperty.call(GAME_INFO, gameId)) return;
+    recentGameIds = [gameId, ...recentGameIds.filter(id => id !== gameId)].slice(0, GAME_CARD_ORDER.length);
+    if (saveGameCollection(RECENT_GAMES_KEY, recentGameIds, 'Spielverlauf')) {
+        document.getElementById('game-collection-message').classList.add('hidden');
+    }
+    renderGameCollection();
+}
+
+renderGameCollection();
+
+const tic = {
+    board: Array(9).fill(0),
+    turn: 1,
+    winner: null,
+    roles: { 1: 'human', 2: 'ai_easy' }
+};
+
+const uno = {
+    hands: { 1: [], 2: [] },
+    stock: [],
+    discard: [],
+    turn: 1,
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
+    direction: 1,
+    roles: { 1: 'human', 2: 'ai_easy' },
+    winner: null,
+    started: true,
+    hostSeat: null
+};
+
+const romme = {
+    hands: { 1: [], 2: [] },
+    stock: [],
+    discard: [],
+    turn: 1,
+    drawn: false,
+    roles: { 1: 'human', 2: 'ai_easy' },
+    winner: null
+};
+
+const maumau = {
+    hands: { 1: [], 2: [] },
+    stock: [],
+    discard: [],
+    turn: 1,
+    roles: { 1: 'human', 2: 'ai_easy' },
+    winner: null
+};
+
+const slf = {
+    round: 1,
+    letter: 'A',
+    seconds: 60,
+    running: false,
+    timerId: null,
+    categories: ['Stadt', 'Land', 'Fluss', 'Name', 'Tier', 'Beruf'],
+    answers: {}
+};
+
+function goHome() {
+    releaseUnoOrientation();
+    if (onlineSyncTimer) clearInterval(onlineSyncTimer);
+    onlineSyncTimer = null;
+    online.active = false;
+    online.roomCode = null;
+    lastOnlineVersion = 0;
+    hub.view = 'HOME';
+    hub.gameType = null;
+
+    document.getElementById('victory-modal').classList.add('hidden');
+    document.getElementById('home-view').classList.remove('hidden');
+    document.getElementById('game-view').classList.add('hidden');
+
+    document.getElementById('btn-home').classList.add('hidden');
+    document.getElementById('btn-toggle-log').classList.add('hidden');
+    document.getElementById('btn-setup').classList.add('hidden');
+    document.getElementById('btn-share-room').classList.remove('visible');
+
+    document.getElementById('header-icon').textContent = '🎲';
+    document.getElementById('header-title').textContent = 'Spielesammlung';
+    document.getElementById('mode-badge').textContent = 'Startseite';
+    document.getElementById('mode-badge').className = 'mode-badge';
+    document.getElementById('word-game-panel').classList.add('hidden');
+    document.getElementById('gameCanvas').classList.remove('hidden');
+}
+
+function enterGameView() {
+    hub.view = 'GAME';
+    const info = GAME_INFO[hub.gameType];
+    recordRecentlyPlayed(hub.gameType);
+    document.getElementById('home-view').classList.add('hidden');
+    document.getElementById('game-view').classList.remove('hidden');
+    document.getElementById('game-view').classList.toggle('uno-game', hub.gameType === 'uno');
+    if (hub.gameType === 'uno') requestUnoLandscape();
+    else releaseUnoOrientation();
+
+    document.getElementById('btn-home').classList.remove('hidden');
+    document.getElementById('btn-toggle-log').classList.remove('hidden');
+    document.getElementById('btn-setup').classList.remove('hidden');
+
+    document.getElementById('header-icon').textContent = info.icon;
+    document.getElementById('header-title').textContent = info.title;
+    document.getElementById('word-game-panel').classList.toggle('hidden', hub.gameType !== 'slf');
+    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf');
+    updateBoardDimensions();
+}
+
+function openGameSetup(gameType, tab = 'local') {
+    hub.setupGameType = gameType;
+    const info = GAME_INFO[gameType];
+    const onlineSupported = ['madn', 'muehle', 'dame', 'uno'].includes(gameType);
+    document.getElementById('tab-btn-online').classList.toggle('hidden', !onlineSupported);
+    if (!onlineSupported) tab = 'local';
+    document.getElementById('setup-game-pill').textContent = info.title;
+    document.getElementById('setup-game-title').textContent = `${info.icon} ${info.title}`;
+    document.getElementById('setup-error').classList.add('hidden');
+    document.getElementById('online-status-msg').textContent = '';
+    document.getElementById('online-setup-note').textContent = gameType === 'uno'
+        ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
+            + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
+        : '';
+
+    document.getElementById('madn-rules-box').classList.toggle('hidden', gameType !== 'madn');
+
+    const slotsEl = document.getElementById('local-slots-container');
+    const seatSelect = document.getElementById('online-seat-select');
+    const onlineSeatLabel = document.querySelector('#setup-tab-online .online-field span');
+    const onlineNameField = document.getElementById('uno-online-player-name-field');
+    const onlineNameInput = document.getElementById('uno-online-player-name');
+    slotsEl.innerHTML = '';
+    seatSelect.innerHTML = '';
+    onlineNameField.classList.toggle('hidden', gameType !== 'uno');
+
+    if (gameType === 'madn') {
+        const defs = [
+            { id: 0, label: 'Rot (Oben links)', color: '#dc2626', defRole: 'human' },
+            { id: 1, label: 'Blau (Oben rechts)', color: '#2563eb', defRole: 'ai_smart' },
+            { id: 2, label: 'Gelb (Unten rechts)', color: '#eab308', defRole: 'ai_easy' },
+            { id: 3, label: 'Grün (Unten links)', color: '#16a34a', defRole: 'ai_smart' }
+        ];
+        defs.forEach(d => {
+            slotsEl.innerHTML += `
+                <div class="slot-row">
+                    <div class="slot-label-wrap">
+                        <span class="slot-dot" style="background:${d.color}"></span>
+                        <span>${d.label}</span>
+                    </div>
+                    <select id="slot-role-${d.id}" class="ui-select">
+                        <option value="human" ${d.defRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
+                        <option value="ai_easy" ${d.defRole === 'ai_easy' ? 'selected' : ''}>🤖 KI (Leicht)</option>
+                        <option value="ai_smart" ${d.defRole === 'ai_smart' ? 'selected' : ''}>🧠 KI (Schlau)</option>
+                        <option value="none">🚫 Aus</option>
+                    </select>
+                </div>`;
+            seatSelect.innerHTML += `<option value="${d.id}">${d.label}</option>`;
+        });
+    } else if (gameType === 'uno') {
+        const colors = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
+        slotsEl.innerHTML = Array.from({ length: 4 }, (_, index) => {
+            const id = index + 1;
+            const defaultRole = id === 1 ? 'human' : id === 2 ? 'ai_easy' : 'none';
+            return `
+                <div class="slot-row uno-slot-row">
+                    <div class="slot-label-wrap"><span class="slot-dot" style="background:${colors[index]}"></span><span>Spieler ${id}</span></div>
+                    <input id="slot-name-${id}" type="text" maxlength="20" value="Spieler ${id}" class="ui-input" aria-label="Name Spieler ${id}">
+                    <select id="slot-role-${id}" class="ui-select">
+                        <option value="human" ${defaultRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
+                        <option value="ai_easy" ${defaultRole === 'ai_easy' ? 'selected' : ''}>🤖 KI (Leicht)</option>
+                        <option value="ai_smart">🧠 KI (Schlau)</option>
+                        <option value="none" ${defaultRole === 'none' ? 'selected' : ''}>🚫 Aus</option>
+                    </select>
+                </div>`;
+        }).join('');
+        seatSelect.innerHTML = Array.from({ length: 4 }, (_, index) =>
+            `<option value="${index + 1}">Spieler ${index + 1}</option>`
+        ).join('');
+        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
+        onlineNameInput.value = `Spieler ${seatSelect.value || 1}`;
+        onlineNameInput.dataset.customized = 'false';
+        if (onlineNameInput.dataset.bound !== 'true') {
+            seatSelect.addEventListener('change', () => {
+                if (onlineNameInput.dataset.customized !== 'true') {
+                    onlineNameInput.value = `Spieler ${seatSelect.value}`;
+                }
+            });
+            onlineNameInput.addEventListener('input', () => {
+                onlineNameInput.dataset.customized = 'true';
+            });
+            onlineNameInput.dataset.bound = 'true';
+        }
+    } else if (['tic', 'romme', 'maumau', 'slf'].includes(gameType)) {
+        const labels = gameType === 'slf'
+            ? ['Spieler 1', 'Spieler 2']
+            : ['Spieler 1', 'Spieler 2'];
+        slotsEl.innerHTML = `
+            <div class="slot-row">
+                <div class="slot-label-wrap"><span class="slot-dot" style="background:#dc2626"></span><span>${labels[0]}</span></div>
+                <select id="slot-role-1" class="ui-select">
+                    <option value="human" selected>👤 Mensch</option>
+                    ${gameType === 'slf' ? '' : '<option value="ai_easy">🤖 KI (Leicht)</option><option value="ai_smart">🧠 KI (Schlau)</option>'}
+                </select>
+            </div>
+            <div class="slot-row">
+                <div class="slot-label-wrap"><span class="slot-dot" style="background:#2563eb"></span><span>${labels[1]}</span></div>
+                <select id="slot-role-2" class="ui-select">
+                    <option value="human">👤 Mensch</option>
+                    ${gameType === 'slf' ? '' : '<option value="ai_easy" selected>🤖 KI (Leicht)</option><option value="ai_smart">🧠 KI (Schlau)</option>'}
+                </select>
+            </div>`;
+        seatSelect.innerHTML = `
+            <option value="1">${labels[0]}</option>
+            <option value="2">${labels[1]}</option>`;
+        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
+    } else {
+        const p1Label = gameType === 'muehle' ? 'Weiß (Beginnt)' : 'Rot (Zieht nach oben)';
+        const p2Label = gameType === 'muehle' ? 'Schwarz' : 'Blau (Zieht nach unten)';
+        const c1 = gameType === 'muehle' ? '#f8fafc' : '#dc2626';
+        const c2 = gameType === 'muehle' ? '#1e293b' : '#2563eb';
+
+        slotsEl.innerHTML = `
+            <div class="slot-row">
+                <div class="slot-label-wrap"><span class="slot-dot" style="background:${c1}"></span><span>${p1Label}</span></div>
+                <select id="slot-role-1" class="ui-select">
+                    <option value="human" selected>👤 Mensch</option>
+                    <option value="ai_easy">🤖 KI (Leicht)</option>
+                    <option value="ai_smart">🧠 KI (Schlau)</option>
+                </select>
+            </div>
+            <div class="slot-row">
+                <div class="slot-label-wrap"><span class="slot-dot" style="background:${c2}"></span><span>${p2Label}</span></div>
+                <select id="slot-role-2" class="ui-select">
+                    <option value="human">👤 Mensch</option>
+                    <option value="ai_easy">🤖 KI (Leicht)</option>
+                    <option value="ai_smart" selected>🧠 KI (Schlau)</option>
+                </select>
+            </div>`;
+        seatSelect.innerHTML = `
+            <option value="1">${p1Label}</option>
+            <option value="2">${p2Label}</option>`;
+        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
+    }
+
+    switchSetupTab(tab);
+    document.getElementById('victory-modal').classList.add('hidden');
+    document.getElementById('setup-modal').classList.remove('hidden');
+}
+
+function openSetupModal(tab = 'local') {
+    const targetType = hub.gameType || hub.setupGameType || 'madn';
+    openGameSetup(targetType, tab);
+}
+
+function closeSetupModal() {
+    document.getElementById('setup-modal').classList.add('hidden');
+}
+
+function switchSetupTab(tab) {
+    const isLocal = tab === 'local';
+    document.getElementById('setup-tab-local').classList.toggle('hidden', !isLocal);
+    document.getElementById('setup-tab-online').classList.toggle('hidden', isLocal);
+    document.getElementById('tab-btn-local').classList.toggle('active', isLocal);
+    document.getElementById('tab-btn-online').classList.toggle('active', !isLocal);
+}
+
+function openCurrentRulesModal() {
+    const g = hub.gameType || hub.setupGameType || 'madn';
+    const info = GAME_INFO[g];
+    document.getElementById('rules-modal-title').textContent = `📜 ${info.title} – Regeln`;
+    document.getElementById('rules-modal-body').innerHTML = info.rules.join('');
+    document.getElementById('rules-modal').classList.remove('hidden');
+}
+
+function closeRulesModal() {
+    document.getElementById('rules-modal').classList.add('hidden');
+}
+
+function toggleLogDrawer(forceState) {
+    const panel = document.getElementById('log-panel');
+    if (typeof forceState === 'boolean') panel.classList.toggle('open-mobile', forceState);
+    else panel.classList.toggle('open-mobile');
+}
+
+function logEvent(msg, colorHex = '#cbd5e1') {
+    const box = document.getElementById('game-log');
+    const line = document.createElement('div');
+    line.style.color = colorHex;
+    line.style.lineHeight = '1.35';
+    line.textContent = msg;
+    box.appendChild(line);
+    box.scrollTop = box.scrollHeight;
+}
+
+// --- 4. GEMEINSAMES HIGH-DPI CANVAS & RESIZING ---
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const boardWrapper = document.getElementById('board-wrapper');
+const boardSquare = document.getElementById('board-square');
+
+let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
+
+function updateBoardDimensions() {
+    if (!boardWrapper || !boardSquare || hub.view !== 'GAME') return;
+    const rect = boardWrapper.getBoundingClientRect();
+    if (hub.gameType === 'uno') {
+        boardSquare.style.width = `${Math.floor(rect.width)}px`;
+        boardSquare.style.height = `${Math.floor(rect.height)}px`;
+    } else {
+        const maxSide = Math.max(220, Math.floor(Math.min(rect.width, rect.height)));
+        boardSquare.style.width = `${maxSide}px`;
+        boardSquare.style.height = `${maxSide}px`;
+    }
+
+    const innerRect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.round(innerRect.width * dpr);
+    canvas.height = Math.round(innerRect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const size = innerRect.width;
+    const height = innerRect.height;
+    if (hub.gameType === 'madn') {
+        const pad = size * 0.068;
+        const cell = (size - pad * 2) / 10;
+        metrics = { size, pad, step: cell, cell };
+    } else if (hub.gameType === 'muehle') {
+        const pad = size * 0.1;
+        const step = (size - pad * 2) / 6;
+        metrics = { size, pad, step, cell: step };
+    } else if (hub.gameType === 'tic') {
+        const pad = size * 0.08;
+        const cell = (size - pad * 2) / 3;
+        metrics = { size, pad, step: cell, cell };
+    } else if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
+        metrics = { size, height, pad: size * 0.04, step: size * 0.08, cell: size * 0.08 };
+    } else {
+        const pad = size * 0.04;
+        const cell = (size - pad * 2) / 8;
+        metrics = { size, pad, step: cell, cell };
+    }
+    renderActiveBoard();
+}
+
+const resizeObserver = new ResizeObserver(() => updateBoardDimensions());
+resizeObserver.observe(boardWrapper);
+window.addEventListener('orientationchange', () => setTimeout(updateBoardDimensions, 120));
+
+function spawnParticles(px, py, color) {
+    for (let i = 0; i < 16; i++) {
+        const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.25;
+        const speed = 1.6 + Math.random() * 3.0;
+        hub.particles.push({
+            x: px,
+            y: py,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            radius: 3 + Math.random() * 3,
+            color: i % 2 === 0 ? color : '#fcd34d',
+            alpha: 1
+        });
+    }
+}
+
+function drawParticles() {
+    hub.particles.forEach(pt => {
+        ctx.save();
+        ctx.globalAlpha = pt.alpha;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.radius, 0, Math.PI * 2);
+        ctx.fillStyle = pt.color;
+        ctx.fill();
+        ctx.restore();
+    });
+}
+
+function renderActiveBoard() {
+    if (hub.gameType === 'madn') renderMadnBoard();
+    else if (hub.gameType === 'muehle') renderMuehleBoard();
+    else if (hub.gameType === 'dame') renderDameBoard();
+    else if (hub.gameType === 'tic') renderTicBoard();
+    else if (hub.gameType === 'uno') renderUnoBoard();
+    else if (hub.gameType === 'romme') renderRommeBoard();
+    else if (hub.gameType === 'maumau') renderMauMauBoard();
+}
+
+function mainLoop() {
+    let needsDraw = false;
+    if (hub.view === 'GAME') {
+        hub.pulseTime += 0.1;
+        if (hub.gameType === 'madn' && madn.phase === 'SELECT_PIECE') needsDraw = true;
+        if (hub.gameType === 'muehle' || hub.gameType === 'dame') needsDraw = true;
+        if (hub.particles.length > 0) {
+            for (let i = hub.particles.length - 1; i >= 0; i--) {
+                const p = hub.particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vx *= 0.94;
+                p.vy *= 0.94;
+                p.alpha -= 0.035;
+                if (p.alpha <= 0) hub.particles.splice(i, 1);
+            }
+            needsDraw = true;
+        }
+        if (needsDraw) renderActiveBoard();
+    }
+    requestAnimationFrame(mainLoop);
+}
+requestAnimationFrame(mainLoop);
+
+// --- 5. SPIEL 1: MENSCH ÄRGERE DICH NICHT ---
+const TRACK_COORDS = [
+    {x: 0, y: 4}, {x: 1, y: 4}, {x: 2, y: 4}, {x: 3, y: 4}, {x: 4, y: 4},
+    {x: 4, y: 3}, {x: 4, y: 2}, {x: 4, y: 1}, {x: 4, y: 0}, {x: 5, y: 0},
+    {x: 6, y: 0}, {x: 6, y: 1}, {x: 6, y: 2}, {x: 6, y: 3}, {x: 6, y: 4},
+    {x: 7, y: 4}, {x: 8, y: 4}, {x: 9, y: 4}, {x: 10, y: 4}, {x: 10, y: 5},
+    {x: 10, y: 6}, {x: 9, y: 6}, {x: 8, y: 6}, {x: 7, y: 6}, {x: 6, y: 6},
+    {x: 6, y: 7}, {x: 6, y: 8}, {x: 6, y: 9}, {x: 6, y: 10}, {x: 5, y: 10},
+    {x: 4, y: 10}, {x: 4, y: 9}, {x: 4, y: 8}, {x: 4, y: 7}, {x: 4, y: 6},
+    {x: 3, y: 6}, {x: 2, y: 6}, {x: 1, y: 6}, {x: 0, y: 6}, {x: 0, y: 5}
+];
+
+const MADN_DEFS = [
+    { id: 0, name: 'Rot', color: '#dc2626', light: '#fca5a5', dark: '#7f1d1d', startOffset: 0,
+      houseCoords: [{x: 0, y: 0}, {x: 1, y: 0}, {x: 0, y: 1}, {x: 1, y: 1}],
+      goalCoords: [{x: 1, y: 5}, {x: 2, y: 5}, {x: 3, y: 5}, {x: 4, y: 5}] },
+    { id: 1, name: 'Blau', color: '#2563eb', light: '#93c5fd', dark: '#1e3a8a', startOffset: 10,
+      houseCoords: [{x: 9, y: 0}, {x: 10, y: 0}, {x: 9, y: 1}, {x: 10, y: 1}],
+      goalCoords: [{x: 5, y: 1}, {x: 5, y: 2}, {x: 5, y: 3}, {x: 5, y: 4}] },
+    { id: 2, name: 'Gelb', color: '#eab308', light: '#fef08a', dark: '#854d0e', startOffset: 20,
+      houseCoords: [{x: 9, y: 9}, {x: 10, y: 9}, {x: 9, y: 10}, {x: 10, y: 10}],
+      goalCoords: [{x: 9, y: 5}, {x: 8, y: 5}, {x: 7, y: 5}, {x: 6, y: 5}] },
+    { id: 3, name: 'Grün', color: '#16a34a', light: '#86efac', dark: '#14532d', startOffset: 30,
+      houseCoords: [{x: 0, y: 9}, {x: 1, y: 9}, {x: 0, y: 10}, {x: 1, y: 10}],
+      goalCoords: [{x: 5, y: 9}, {x: 5, y: 8}, {x: 5, y: 7}, {x: 5, y: 6}] }
+];
+
+const madn = {
+    players: [],
+    currentIdx: 0,
+    dice: 6,
+    rollsUsed: 0,
+    phase: 'WAIT_ROLL',
+    validMoves: [],
+    hoveredMove: null,
+    rankings: [],
+    rules: { threeRolls: true, clearStart: true, forceCapture: true },
+    animPiece: null
+};
+
+function canControlMadn(player) {
+    if (!player || madn.phase === 'GAME_OVER') return false;
+    if (online.active) return player.id === online.mySeat;
+    return !player.isAI;
+}
+
+function applyMadnRemote(remote) {
+    madn.players = remote.players || [];
+    madn.currentIdx = remote.currentIdx || 0;
+    madn.dice = remote.dice || 6;
+    madn.rollsUsed = remote.rollsUsed || 0;
+    madn.phase = remote.phase || 'WAIT_ROLL';
+    madn.rules = remote.rules || madn.rules;
+    madn.rankings = (remote.rankings || []).map(id => madn.players.find(p => p.id === id)).filter(Boolean);
+    applyDiceRotation(madn.dice);
+    const p = madn.players[madn.currentIdx];
+    madn.validMoves = (madn.phase === 'SELECT_PIECE' && p && canControlMadn(p)) ? getMadnValidMoves(p, madn.dice) : [];
+    if (madn.phase === 'GAME_OVER' && madn.rankings.length > 0) showVictoryModal(false);
+}
+
+function ensureMadnSeatJoined(seatId) {
+    if (!madn.players.some(p => p.id === seatId)) {
+        madn.players.push({
+            id: seatId, name: MADN_DEFS[seatId].name, role: 'human', isAI: false, finished: false,
+            pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
+        });
+        madn.players.sort((a, b) => a.id - b.id);
+    }
+}
+
+function madnGridToPx(gx, gy) {
+    return { x: metrics.pad + gx * metrics.cell, y: metrics.pad + gy * metrics.cell };
+}
+
+function getMadnPieceGrid(playerId, progress, pieceId) {
+    const def = MADN_DEFS[playerId];
+    if (progress === -1) return def.houseCoords[pieceId];
+    if (progress >= 0 && progress <= 39) return TRACK_COORDS[(def.startOffset + progress) % 40];
+    return def.goalCoords[progress - 40];
+}
+
+function hasMadnThreeRolls(player) {
+    if (!madn.rules.threeRolls) return false;
+    if (player.pieces.some(p => p.progress >= 0 && p.progress <= 39)) return false;
+    const inGoal = player.pieces.filter(p => p.progress >= 40).sort((a, b) => b.progress - a.progress);
+    for (let i = 0; i < inGoal.length; i++) if (inGoal[i].progress !== 43 - i) return false;
+    return player.pieces.some(p => p.progress === -1);
+}
+
+function getMadnTrackOccupant(globalIdx) {
+    for (const p of madn.players) {
+        const def = MADN_DEFS[p.id];
+        for (const piece of p.pieces) {
+            if (piece.progress >= 0 && piece.progress <= 39 && (def.startOffset + piece.progress) % 40 === globalIdx) {
+                return { player: p, piece };
+            }
+        }
+    }
+    return null;
+}
+
+function getMadnValidMoves(player, dice) {
+    const def = MADN_DEFS[player.id];
+    const hasHouse = player.pieces.some(p => p.progress === -1);
+    const startPiece = player.pieces.find(p => p.progress === 0);
+
+    const raw = [];
+    player.pieces.forEach(piece => {
+        if (piece.progress === -1) {
+            if (dice === 6 && !startPiece) {
+                const occ = getMadnTrackOccupant(def.startOffset);
+                raw.push({
+                    playerId: player.id, pieceId: piece.id, fromProgress: -1, toProgress: 0,
+                    captured: occ && occ.player.id !== player.id ? occ : null, isLeaveHouse: true
+                });
+            }
+            return;
+        }
+        const target = piece.progress + dice;
+        if (target > 43) return;
+        if (target >= 40) {
+            for (let s = Math.max(40, piece.progress + 1); s <= target; s++) {
+                if (player.pieces.some(o => o.id !== piece.id && o.progress === s)) return;
+            }
+            raw.push({
+                playerId: player.id, pieceId: piece.id, fromProgress: piece.progress, toProgress: target,
+                captured: null, isEnterGoal: piece.progress < 40
+            });
+            return;
+        }
+        const occ = getMadnTrackOccupant((def.startOffset + target) % 40);
+        if (occ && occ.player.id === player.id) return;
+        raw.push({
+            playerId: player.id, pieceId: piece.id, fromProgress: piece.progress, toProgress: target,
+            captured: occ || null
+        });
+    });
+
+    if (raw.length === 0) return [];
+    if (dice === 6) {
+        const leave = raw.filter(m => m.isLeaveHouse);
+        if (leave.length > 0) return leave;
+    }
+    if (madn.rules.clearStart && hasHouse && startPiece) {
+        const clr = raw.filter(m => m.pieceId === startPiece.id);
+        if (clr.length > 0) return clr;
+    }
+    if (madn.rules.forceCapture) {
+        const cap = raw.filter(m => m.captured !== null);
+        if (cap.length > 0) return cap;
+    }
+    return raw;
+}
+
+function beginMadnTurn() {
+    const p = madn.players[madn.currentIdx];
+    madn.phase = 'WAIT_ROLL';
+    madn.validMoves = [];
+    madn.hoveredMove = null;
+    refreshAllUI();
+    renderMadnBoard();
+    if (!online.active && p.isAI) {
+        setTimeout(() => {
+            if (hub.gameType === 'madn' && madn.phase === 'WAIT_ROLL' && madn.players[madn.currentIdx].id === p.id) {
+                performMadnRoll();
+            }
+        }, 540);
+    }
+}
+
+function onMadnRollPress() {
+    const p = madn.players[madn.currentIdx];
+    if (hub.gameType !== 'madn' || !p || madn.phase !== 'WAIT_ROLL' || !canControlMadn(p)) return;
+    performMadnRoll();
+}
+
+function applyDiceRotation(val) {
+    const cube = document.getElementById('dice-cube');
+    const map = {
+        1: 'rotateX(0deg) rotateY(0deg)', 6: 'rotateX(0deg) rotateY(180deg)',
+        2: 'rotateX(0deg) rotateY(-90deg)', 5: 'rotateX(0deg) rotateY(90deg)',
+        3: 'rotateX(-90deg) rotateY(0deg)', 4: 'rotateX(90deg) rotateY(0deg)'
+    };
+    cube.style.transform = map[val];
+}
+
+function performMadnRoll() {
+    madn.phase = 'ROLLING';
+    madn.rollsUsed++;
+    refreshAllUI();
+    sfx.diceRoll();
+
+    const cube = document.getElementById('dice-cube');
+    cube.classList.add('rolling');
+    const rolled = Math.floor(Math.random() * 6) + 1;
+
+    setTimeout(() => {
+        cube.classList.remove('rolling');
+        applyDiceRotation(rolled);
+        madn.dice = rolled;
+        const p = madn.players[madn.currentIdx];
+        if (rolled === 6) sfx.sixRolled();
+        logEvent(`${p.name} würfelt eine ${rolled}.`, MADN_DEFS[p.id].light);
+
+        const moves = getMadnValidMoves(p, rolled);
+        madn.validMoves = moves;
+
+        if (moves.length === 0) {
+            const maxRolls = hasMadnThreeRolls(p) ? 3 : 1;
+            if (rolled !== 6 && madn.rollsUsed < maxRolls) {
+                madn.phase = 'WAIT_ROLL';
+                refreshAllUI();
+                pushOnlineState();
+                if (!online.active && p.isAI) setTimeout(() => performMadnRoll(), 520);
+            } else {
+                setTimeout(() => advanceMadnTurn(), 650);
+            }
+        } else {
+            madn.phase = 'SELECT_PIECE';
+            refreshAllUI();
+            renderMadnBoard();
+            pushOnlineState();
+            if (!online.active && p.isAI) {
+                setTimeout(() => animateMadnMove(selectMadnAIMove(p, moves)), 480);
+            } else if (canControlMadn(p) && new Set(moves.map(m => m.pieceId)).size === 1) {
+                setTimeout(() => {
+                    if (madn.phase === 'SELECT_PIECE' && canControlMadn(p)) animateMadnMove(moves[0]);
+                }, 400);
+            }
+        }
+    }, 460);
+}
+
+function selectMadnAIMove(player, moves) {
+    if (player.role === 'ai_easy') {
+        const leave = moves.filter(m => m.isLeaveHouse);
+        return leave.length > 0 ? leave[0] : moves[Math.floor(Math.random() * moves.length)];
+    }
+    let best = -99999, pick = moves[0];
+    moves.forEach(m => {
+        let s = m.toProgress * 1.8 + Math.random() * 4;
+        if (m.isLeaveHouse) s += 150;
+        if (m.captured) s += 130;
+        if (m.isEnterGoal) s += 110;
+        if (s > best) { best = s; pick = m; }
+    });
+    return pick;
+}
+
+function animateMadnMove(move) {
+    madn.phase = 'MOVING';
+    madn.validMoves = [];
+    madn.hoveredMove = null;
+    refreshAllUI();
+
+    const player = madn.players.find(p => p.id === move.playerId);
+    const piece = player.pieces.find(p => p.id === move.pieceId);
+    const path = move.fromProgress === -1
+        ? [getMadnPieceGrid(player.id, -1, piece.id), getMadnPieceGrid(player.id, 0, piece.id)]
+        : Array.from({ length: move.toProgress - move.fromProgress + 1 }, (_, k) => getMadnPieceGrid(player.id, move.fromProgress + k, piece.id));
+
+    let step = 0;
+    function nextHop() {
+        if (step >= path.length - 1) {
+            madn.animPiece = null;
+            completeMadnMove(player, piece, move);
+            return;
+        }
+        const a = madnGridToPx(path[step].x, path[step].y);
+        const b = madnGridToPx(path[step + 1].x, path[step + 1].y);
+        const t0 = performance.now();
+        sfx.step();
+        function tick(now) {
+            const t = Math.min(1, (now - t0) / 120);
+            madn.animPiece = {
+                playerId: player.id, pieceId: piece.id,
+                x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
+                lift: Math.sin(t * Math.PI) * (metrics.cell * 0.25)
+            };
+            renderMadnBoard();
+            if (t < 1) requestAnimationFrame(tick);
+            else { step++; nextHop(); }
+        }
+        requestAnimationFrame(tick);
+    }
+    nextHop();
+}
+
+function completeMadnMove(player, piece, move) {
+    piece.progress = move.toProgress;
+    if (move.captured) {
+        const g = getMadnPieceGrid(player.id, move.toProgress, piece.id);
+        const px = madnGridToPx(g.x, g.y);
+        move.captured.piece.progress = -1;
+        sfx.capture();
+        spawnParticles(px.x, px.y, MADN_DEFS[move.captured.player.id].color);
+        logEvent(`💥 ${player.name} wirft ${move.captured.player.name} raus!`, '#f87171');
+    } else if (move.isEnterGoal) {
+        sfx.goalOrKing();
+    }
+
+    renderMadnBoard();
+    refreshAllUI();
+
+    if (player.pieces.every(pc => pc.progress >= 40) && !player.finished) {
+        player.finished = true;
+        madn.rankings.push(player);
+        const left = madn.players.filter(p => !p.finished);
+        if (left.length <= 1) {
+            if (left.length === 1) { left[0].finished = true; madn.rankings.push(left[0]); }
+            madn.phase = 'GAME_OVER';
+            pushOnlineState();
+            showVictoryModal(true);
+            return;
+        }
+    }
+
+    if (madn.dice === 6 && !player.finished) {
+        madn.rollsUsed = 0;
+        beginMadnTurn();
+        pushOnlineState();
+    } else {
+        advanceMadnTurn();
+        pushOnlineState();
+    }
+}
+
+function advanceMadnTurn() {
+    madn.rollsUsed = 0;
+    const n = madn.players.length;
+    for (let i = 1; i <= n; i++) {
+        const idx = (madn.currentIdx + i) % n;
+        if (!madn.players[idx].finished) {
+            madn.currentIdx = idx;
+            beginMadnTurn();
+            return;
+        }
+    }
+}
+
+function renderMadnBoard() {
+    const { size, cell } = metrics;
+    ctx.clearRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(67, 36, 12, 0.65)';
+    ctx.lineWidth = Math.max(2.5, cell * 0.08);
+    ctx.beginPath();
+    TRACK_COORDS.forEach((pt, i) => {
+        const p = madnGridToPx(pt.x, pt.y);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    });
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    MADN_DEFS.forEach(def => {
+        const ePx = madnGridToPx(TRACK_COORDS[(def.startOffset + 39) % 40].x, TRACK_COORDS[(def.startOffset + 39) % 40].y);
+        const g0 = madnGridToPx(def.goalCoords[0].x, def.goalCoords[0].y);
+        const g3 = madnGridToPx(def.goalCoords[3].x, def.goalCoords[3].y);
+        ctx.save();
+        ctx.strokeStyle = def.color;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = Math.max(2.5, cell * 0.085);
+        ctx.beginPath(); ctx.moveTo(ePx.x, ePx.y); ctx.lineTo(g0.x, g0.y); ctx.lineTo(g3.x, g3.y); ctx.stroke();
+        ctx.restore();
+    });
+
+    const r = cell * 0.34;
+    TRACK_COORDS.forEach((pt, idx) => {
+        const p = madnGridToPx(pt.x, pt.y);
+        const startDef = MADN_DEFS.find(d => d.startOffset === idx);
+        drawHole(p.x, p.y, r, startDef ? startDef.color : '#fdf8ef', startDef ? startDef.dark : '#5c3718', startDef ? 'A' : null);
+    });
+
+    MADN_DEFS.forEach(def => {
+        def.houseCoords.forEach(pt => {
+            const p = madnGridToPx(pt.x, pt.y);
+            drawHole(p.x, p.y, r, def.color, def.dark, null);
+        });
+        def.goalCoords.forEach((pt, i) => {
+            const p = madnGridToPx(pt.x, pt.y);
+            drawHole(p.x, p.y, cell * 0.3, def.color, def.dark, String(i + 1));
+        });
+    });
+
+    if (madn.phase === 'SELECT_PIECE') {
+        madn.validMoves.forEach(m => {
+            const g = getMadnPieceGrid(m.playerId, m.toProgress, m.pieceId);
+            const p = madnGridToPx(g.x, g.y);
+            ctx.save();
+            ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
+            ctx.strokeStyle = m.captured ? '#ef4444' : '#fef08a';
+            ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]); ctx.stroke();
+            ctx.restore();
+        });
+    }
+
+    madn.players.forEach(pl => {
+        const def = MADN_DEFS[pl.id];
+        pl.pieces.forEach(pc => {
+            const anim = madn.animPiece && madn.animPiece.playerId === pl.id && madn.animPiece.pieceId === pc.id;
+            const gp = getMadnPieceGrid(pl.id, pc.progress, pc.id);
+            const base = madnGridToPx(gp.x, gp.y);
+            const px = anim ? madn.animPiece.x : base.x;
+            const py = (anim ? madn.animPiece.y : base.y) - (anim ? madn.animPiece.lift : 0);
+            const sel = madn.phase === 'SELECT_PIECE' && madn.validMoves.some(m => m.playerId === pl.id && m.pieceId === pc.id);
+            drawPawn(px, py, cell * 0.29, def, sel);
+        });
+    });
+
+    drawParticles();
+}
+
+function drawHole(x, y, r, fill, stroke, label) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.lineWidth = Math.max(1.8, metrics.cell * 0.05); ctx.strokeStyle = stroke; ctx.stroke();
+    if (label) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `bold ${Math.round(r * 0.78)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, x, y + 0.5);
+    }
+    ctx.restore();
+}
+
+function drawPawn(x, y, r, def, selectable) {
+    ctx.save();
+    if (selectable) {
+        ctx.beginPath(); ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.36)'; ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.ellipse(x, y + r * 0.4, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fill();
+
+    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+    g.addColorStop(0, def.light); g.addColorStop(0.55, def.color); g.addColorStop(1, def.dark);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+    ctx.restore();
+}
+
+// --- 6. SPIEL 2: MÜHLE ---
+const MUEHLE_NODES = [
+    { id: 0, gx: 0, gy: 0 }, { id: 1, gx: 3, gy: 0 }, { id: 2, gx: 6, gy: 0 }, { id: 3, gx: 6, gy: 3 },
+    { id: 4, gx: 6, gy: 6 }, { id: 5, gx: 3, gy: 6 }, { id: 6, gx: 0, gy: 6 }, { id: 7, gx: 0, gy: 3 },
+    { id: 8, gx: 1, gy: 1 }, { id: 9, gx: 3, gy: 1 }, { id: 10, gx: 5, gy: 1 }, { id: 11, gx: 5, gy: 3 },
+    { id: 12, gx: 5, gy: 5 }, { id: 13, gx: 3, gy: 5 }, { id: 14, gx: 1, gy: 5 }, { id: 15, gx: 1, gy: 3 },
+    { id: 16, gx: 2, gy: 2 }, { id: 17, gx: 3, gy: 2 }, { id: 18, gx: 4, gy: 2 }, { id: 19, gx: 4, gy: 3 },
+    { id: 20, gx: 4, gy: 4 }, { id: 21, gx: 3, gy: 4 }, { id: 22, gx: 2, gy: 4 }, { id: 23, gx: 2, gy: 3 }
+];
+
+const MUEHLE_EDGES = [
+    [0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,0],
+    [8,9],[9,10],[10,11],[11,12],[12,13],[13,14],[14,15],[15,8],
+    [16,17],[17,18],[18,19],[19,20],[20,21],[21,22],[22,23],[23,16],
+    [1,9],[9,17],[3,11],[11,19],[5,13],[13,21],[7,15],[15,23]
+];
+
+const MUEHLE_ADJ = Array.from({ length: 24 }, () => []);
+MUEHLE_EDGES.forEach(([a, b]) => { MUEHLE_ADJ[a].push(b); MUEHLE_ADJ[b].push(a); });
+
+const MUEHLE_MILLS = [
+    [0,1,2],[2,3,4],[4,5,6],[6,7,0],
+    [8,9,10],[10,11,12],[12,13,14],[14,15,8],
+    [16,17,18],[18,19,20],[20,21,22],[22,23,16],
+    [1,9,17],[3,11,19],[5,13,21],[7,15,23]
+];
+
+const MUEHLE_META = {
+    1: { name: 'Weiß', color: '#f8fafc', light: '#ffffff', dark: '#64748b', textHex: '#f8fafc' },
+    2: { name: 'Schwarz', color: '#1e293b', light: '#475569', dark: '#020617', textHex: '#cbd5e1' }
+};
+
+const muehle = {
+    board: Array(24).fill(0),
+    turn: 1,
+    phase: 'PLACE',
+    stage: 'SETZEN',
+    unplaced: { 1: 9, 2: 9 },
+    roles: { 1: 'human', 2: 'ai_smart' },
+    selectedNode: null,
+    lastMillNodes: [],
+    winner: null,
+    winReason: ''
+};
+
+function canControlMuehle() {
+    if (muehle.phase === 'GAME_OVER') return false;
+    if (online.active) return muehle.turn === online.mySeat;
+    return muehle.roles[muehle.turn] === 'human';
+}
+
+function applyMuehleRemote(r) {
+    muehle.board = r.board || Array(24).fill(0);
+    muehle.turn = r.turn || 1;
+    muehle.phase = r.phase || 'PLACE';
+    muehle.stage = r.stage || 'SETZEN';
+    muehle.unplaced = r.unplaced || { 1: 0, 2: 0 };
+    muehle.roles = r.roles || muehle.roles;
+    muehle.selectedNode = r.selectedNode ?? null;
+    muehle.lastMillNodes = r.lastMillNodes || [];
+    muehle.winner = r.winner ?? null;
+    muehle.winReason = r.winReason || '';
+    if (muehle.phase === 'GAME_OVER' && muehle.winner) showVictoryModal(false);
+}
+
+function getMuehleNodePx(id) {
+    const n = MUEHLE_NODES[id];
+    return { x: metrics.pad + n.gx * metrics.step, y: metrics.pad + n.gy * metrics.step };
+}
+
+function countMuehleOnBoard(player, b = muehle.board) {
+    return b.filter(v => v === player).length;
+}
+
+function isMuehleNodeInMill(nodeId, player, b = muehle.board) {
+    if (b[nodeId] !== player) return false;
+    return MUEHLE_MILLS.some(line => line.includes(nodeId) && line.every(i => b[i] === player));
+}
+
+function getMuehleCompletedMills(nodeId, player, b = muehle.board) {
+    if (b[nodeId] !== player) return [];
+    return MUEHLE_MILLS.filter(line => line.includes(nodeId) && line.every(i => b[i] === player));
+}
+
+function getMuehleRemovable(opp, b = muehle.board) {
+    const all = [], free = [];
+    for (let i = 0; i < 24; i++) {
+        if (b[i] === opp) {
+            all.push(i);
+            if (!isMuehleNodeInMill(i, opp, b)) free.push(i);
+        }
+    }
+    return free.length > 0 ? free : all;
+}
+
+function getMuehleTargets(from, player, b = muehle.board, unp = muehle.unplaced) {
+    if (b[from] !== player) return [];
+    if (unp[player] === 0 && countMuehleOnBoard(player, b) === 3) {
+        return Array.from({ length: 24 }, (_, i) => i).filter(i => b[i] === 0);
+    }
+    return MUEHLE_ADJ[from].filter(i => b[i] === 0);
+}
+
+function hasMuehleAnyMove(player, b = muehle.board, unp = muehle.unplaced) {
+    if (unp[player] > 0) return b.some(v => v === 0);
+    for (let i = 0; i < 24; i++) if (b[i] === player && getMuehleTargets(i, player, b, unp).length > 0) return true;
+    return false;
+}
+
+function computeMuehleStage(player, b = muehle.board, unp = muehle.unplaced) {
+    if (unp[player] > 0) return 'SETZEN';
+    return countMuehleOnBoard(player, b) === 3 ? 'SPRINGEN' : 'ZIEHEN';
+}
+
+function finishMuehleTurn(formedMill) {
+    const cur = muehle.turn, opp = cur === 1 ? 2 : 1;
+    if (formedMill) {
+        muehle.phase = 'REMOVE'; muehle.selectedNode = null;
+        sfx.goalOrKing();
+        refreshAllUI(); renderMuehleBoard(); pushOnlineState();
+        scheduleMuehleAI();
+        return;
+    }
+    if (muehle.unplaced[1] === 0 && muehle.unplaced[2] === 0) {
+        if (countMuehleOnBoard(opp) < 3) {
+            muehle.winner = cur; muehle.winReason = `${MUEHLE_META[opp].name} hat weniger als 3 Steine.`;
+            muehle.phase = 'GAME_OVER';
+            refreshAllUI(); renderMuehleBoard(); pushOnlineState(); showVictoryModal(true);
+            return;
+        }
+        if (!hasMuehleAnyMove(opp)) {
+            muehle.winner = cur; muehle.winReason = `${MUEHLE_META[opp].name} ist blockiert.`;
+            muehle.phase = 'GAME_OVER';
+            refreshAllUI(); renderMuehleBoard(); pushOnlineState(); showVictoryModal(true);
+            return;
+        }
+    }
+    muehle.turn = opp;
+    muehle.selectedNode = null;
+    muehle.stage = computeMuehleStage(opp);
+    muehle.phase = muehle.stage === 'SETZEN' ? 'PLACE' : 'MOVE';
+    refreshAllUI(); renderMuehleBoard(); pushOnlineState();
+    scheduleMuehleAI();
+}
+
+function executeMuehlePlace(nodeId) {
+    const p = muehle.turn;
+    muehle.board[nodeId] = p; muehle.unplaced[p]--;
+    muehle.lastMillNodes = []; sfx.step();
+    const mills = getMuehleCompletedMills(nodeId, p);
+    if (mills.length > 0) muehle.lastMillNodes = mills.flat();
+    finishMuehleTurn(mills.length > 0);
+}
+
+function executeMuehleMove(from, to) {
+    const p = muehle.turn;
+    muehle.board[from] = 0; muehle.board[to] = p; muehle.selectedNode = null;
+    muehle.lastMillNodes = []; sfx.step();
+    const mills = getMuehleCompletedMills(to, p);
+    if (mills.length > 0) muehle.lastMillNodes = mills.flat();
+    finishMuehleTurn(mills.length > 0);
+}
+
+function executeMuehleRemove(target) {
+    const cur = muehle.turn, opp = cur === 1 ? 2 : 1;
+    const px = getMuehleNodePx(target);
+    muehle.board[target] = 0; muehle.lastMillNodes = [];
+    sfx.capture(); spawnParticles(px.x, px.y, MUEHLE_META[opp].color);
+    logEvent(`💥 ${MUEHLE_META[cur].name} entfernt Stein auf Feld ${target + 1}.`, '#f87171');
+
+    if (muehle.unplaced[opp] === 0 && countMuehleOnBoard(opp) < 3) {
+        muehle.winner = cur; muehle.winReason = `${MUEHLE_META[opp].name} hat weniger als 3 Steine.`;
+        muehle.phase = 'GAME_OVER';
+        refreshAllUI(); renderMuehleBoard(); pushOnlineState(); showVictoryModal(true);
+        return;
+    }
+    muehle.turn = opp;
+    muehle.stage = computeMuehleStage(opp);
+    muehle.phase = muehle.stage === 'SETZEN' ? 'PLACE' : 'MOVE';
+    refreshAllUI(); renderMuehleBoard(); pushOnlineState();
+    scheduleMuehleAI();
+}
+
+function scheduleMuehleAI() {
+    if (online.active || hub.gameType !== 'muehle' || muehle.phase === 'GAME_OVER') return;
+    const role = muehle.roles[muehle.turn];
+    if (role === 'human') return;
+    const tTurn = muehle.turn, tPhase = muehle.phase;
+
+    setTimeout(() => {
+        if (online.active || hub.gameType !== 'muehle' || muehle.turn !== tTurn || muehle.phase !== tPhase) return;
+        const p = muehle.turn, opp = p === 1 ? 2 : 1;
+        if (muehle.phase === 'PLACE') {
+            const empty = Array.from({ length: 24 }, (_, i) => i).filter(i => muehle.board[i] === 0);
+            if (!empty.length) return;
+            if (role === 'ai_easy') { executeMuehlePlace(empty[Math.floor(Math.random() * empty.length)]); return; }
+            let best = -9999, pick = empty[0];
+            empty.forEach(i => {
+                let s = MUEHLE_ADJ[i].length * 5 + Math.random() * 3;
+                const b1 = [...muehle.board]; b1[i] = p;
+                if (getMuehleCompletedMills(i, p, b1).length) s += 150;
+                const b2 = [...muehle.board]; b2[i] = opp;
+                if (getMuehleCompletedMills(i, opp, b2).length) s += 110;
+                if (s > best) { best = s; pick = i; }
+            });
+            executeMuehlePlace(pick);
+        } else if (muehle.phase === 'MOVE') {
+            const pairs = [];
+            for (let i = 0; i < 24; i++) if (muehle.board[i] === p) getMuehleTargets(i, p).forEach(t => pairs.push({ from: i, to: t }));
+            if (!pairs.length) return;
+            if (role === 'ai_easy') { const r = pairs[Math.floor(Math.random() * pairs.length)]; executeMuehleMove(r.from, r.to); return; }
+            let best = -9999, pick = pairs[0];
+            pairs.forEach(pr => {
+                let s = MUEHLE_ADJ[pr.to].length * 4 + Math.random() * 3;
+                const b = [...muehle.board]; b[pr.from] = 0; b[pr.to] = p;
+                if (getMuehleCompletedMills(pr.to, p, b).length) s += 160;
+                if (s > best) { best = s; pick = pr; }
+            });
+            executeMuehleMove(pick.from, pick.to);
+        } else if (muehle.phase === 'REMOVE') {
+            const rem = getMuehleRemovable(opp);
+            if (!rem.length) return;
+            executeMuehleRemove(rem[Math.floor(Math.random() * rem.length)]);
+        }
+    }, 450);
+}
+
+function isMuehleInteractive(id) {
+    if (!canControlMuehle()) return false;
+    if (muehle.phase === 'PLACE') return muehle.board[id] === 0;
+    if (muehle.phase === 'REMOVE') return getMuehleRemovable(muehle.turn === 1 ? 2 : 1).includes(id);
+    if (muehle.phase === 'MOVE') {
+        if (muehle.selectedNode === null) return muehle.board[id] === muehle.turn && getMuehleTargets(id, muehle.turn).length > 0;
+        return id === muehle.selectedNode || getMuehleTargets(muehle.selectedNode, muehle.turn).includes(id);
+    }
+    return false;
+}
+
+function renderMuehleBoard() {
+    const { size, step } = metrics;
+    ctx.clearRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.strokeStyle = '#3b200c';
+    ctx.lineWidth = Math.max(2.5, step * 0.055);
+    MUEHLE_EDGES.forEach(([a, b]) => {
+        const pa = getMuehleNodePx(a), pb = getMuehleNodePx(b);
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+    });
+    ctx.restore();
+
+    MUEHLE_NODES.forEach(n => {
+        const p = getMuehleNodePx(n.id);
+        drawHole(p.x, p.y, Math.max(7, step * 0.13), '#fdf8ef', '#4a2c18', null);
+        if (isMuehleInteractive(n.id)) {
+            const pulse = (Math.sin(hub.pulseTime) + 1) * 0.5;
+            ctx.save();
+            ctx.beginPath(); ctx.arc(p.x, p.y, step * 0.34 + pulse * 2.5, 0, Math.PI * 2);
+            ctx.strokeStyle = muehle.phase === 'REMOVE' ? '#f87171' : '#fef08a';
+            ctx.lineWidth = 2.2; ctx.setLineDash([5, 3]); ctx.stroke();
+            ctx.restore();
+        }
+    });
+
+    const pr = step * 0.31;
+    for (let i = 0; i < 24; i++) {
+        const owner = muehle.board[i];
+        if (!owner) continue;
+        const p = getMuehleNodePx(i);
+        const meta = MUEHLE_META[owner];
+        const sel = muehle.phase === 'MOVE' && muehle.selectedNode === i;
+        ctx.save();
+        ctx.beginPath(); ctx.arc(p.x + 2, p.y + 3, pr, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.fill();
+
+        const g = ctx.createRadialGradient(p.x - pr * 0.3, p.y - pr * 0.3, pr * 0.1, p.x, p.y, pr);
+        g.addColorStop(0, meta.light); g.addColorStop(0.55, meta.color); g.addColorStop(1, meta.dark);
+        ctx.beginPath(); ctx.arc(p.x, p.y, pr, 0, Math.PI * 2);
+        ctx.fillStyle = g; ctx.fill();
+        ctx.lineWidth = sel ? 3 : 2;
+        ctx.strokeStyle = sel ? '#fbbf24' : (owner === 1 ? '#cbd5e1' : '#f8fafc');
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    drawParticles();
+}
+
+// --- 7. SPIEL 3: DAME (8x8 MIT SCHLAGZWANG, MEHRFACHSCHLAG & DAME-KRONE) ---
+// Werte auf dem 8x8-Brett: 0 = leer, 1 = Rot (zieht r - 1), 2 = Blau (zieht r + 1), 3 = Rot-Dame, 4 = Blau-Dame
+const DAME_META = {
+    1: { name: 'Rot', color: '#dc2626', light: '#fca5a5', dark: '#7f1d1d', textHex: '#fca5a5' },
+    2: { name: 'Blau', color: '#2563eb', light: '#93c5fd', dark: '#1e3a8a', textHex: '#93c5fd' }
+};
+
+const dame = {
+    board: [],
+    turn: 1,
+    phase: 'SELECT_OR_MOVE', // 'SELECT_OR_MOVE' | 'CHAIN_CAPTURE' | 'GAME_OVER'
+    roles: { 1: 'human', 2: 'ai_smart' },
+    selected: null, // { r, c }
+    forcedChainPos: null, // { r, c }
+    winner: null,
+    winReason: ''
+};
+
+function createInitialDameBoard() {
+    const b = Array.from({ length: 8 }, () => Array(8).fill(0));
+    for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 8; c++) {
+            if ((r + c) % 2 === 1) b[r][c] = 2; // Blau oben
+        }
+    }
+    for (let r = 5; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            if ((r + c) % 2 === 1) b[r][c] = 1; // Rot unten
+        }
+    }
+    return b;
+}
+
+function ownerOfDamePiece(val) {
+    if (val === 1 || val === 3) return 1;
+    if (val === 2 || val === 4) return 2;
+    return 0;
+}
+
+function isDameKing(val) {
+    return val === 3 || val === 4;
+}
+
+function canControlDame() {
+    if (dame.phase === 'GAME_OVER') return false;
+    if (online.active) return dame.turn === online.mySeat;
+    return dame.roles[dame.turn] === 'human';
+}
+
+function applyDameRemote(r) {
+    dame.board = r.board || createInitialDameBoard();
+    dame.turn = r.turn || 1;
+    dame.phase = r.phase || 'SELECT_OR_MOVE';
+    dame.roles = r.roles || dame.roles;
+    dame.selected = r.selected ?? null;
+    dame.forcedChainPos = r.forcedChainPos ?? null;
+    dame.winner = r.winner ?? null;
+    dame.winReason = r.winReason || '';
+    if (dame.phase === 'GAME_OVER' && dame.winner) showVictoryModal(false);
+}
+
+function getCapturesForSquare(r, c, b = dame.board) {
+    const val = b[r][c];
+    const owner = ownerOfDamePiece(val);
+    if (!owner) return [];
+    const king = isDameKing(val);
+    const dirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+    const res = [];
+
+    dirs.forEach(([dr, dc]) => {
+        if (!king) {
+            const forward = owner === 1 ? -1 : 1;
+            if (dr !== forward) return;
+            const mr = r + dr, mc = c + dc;
+            const tr = r + dr * 2, tc = c + dc * 2;
+            if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) {
+                const midOwner = ownerOfDamePiece(b[mr][mc]);
+                if (midOwner !== 0 && midOwner !== owner && b[tr][tc] === 0) {
+                    res.push({ fromR: r, fromC: c, toR: tr, toC: tc, capR: mr, capC: mc, isCapture: true });
+                }
+            }
+            return;
+        }
+
+        for (let distance = 1; distance < 8; distance++) {
+            const mr = r + dr * distance, mc = c + dc * distance;
+            if (mr < 0 || mr >= 8 || mc < 0 || mc >= 8) break;
+            const midOwner = ownerOfDamePiece(b[mr][mc]);
+            if (midOwner === 0) continue;
+            if (midOwner === owner) break;
+
+            for (let landing = distance + 1; landing < 8; landing++) {
+                const tr = r + dr * landing, tc = c + dc * landing;
+                if (tr < 0 || tr >= 8 || tc < 0 || tc >= 8) break;
+                if (b[tr][tc] !== 0) break;
+                res.push({ fromR: r, fromC: c, toR: tr, toC: tc, capR: mr, capC: mc, isCapture: true });
+            }
+            break;
+        }
+    });
+    return res;
+}
+
+function getSimpleMovesForSquare(r, c, b = dame.board) {
+    const val = b[r][c];
+    const owner = ownerOfDamePiece(val);
+    if (!owner) return [];
+    const king = isDameKing(val);
+    const dirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+    const res = [];
+
+    dirs.forEach(([dr, dc]) => {
+        if (!king) {
+            const forward = owner === 1 ? -1 : 1;
+            if (dr !== forward) return;
+            const nr = r + dr, nc = c + dc;
+            if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && b[nr][nc] === 0) {
+                res.push({ fromR: r, fromC: c, toR: nr, toC: nc, isCapture: false });
+            }
+            return;
+        }
+
+        for (let distance = 1; distance < 8; distance++) {
+            const nr = r + dr * distance, nc = c + dc * distance;
+            if (nr < 0 || nr >= 8 || nc < 0 || nc >= 8) break;
+            if (b[nr][nc] !== 0) break;
+            res.push({ fromR: r, fromC: c, toR: nr, toC: nc, isCapture: false });
+        }
+    });
+    return res;
+}
+
+function getAllDameValidMoves(player, b = dame.board, chainPos = dame.forcedChainPos) {
+    if (chainPos) {
+        return getCapturesForSquare(chainPos.r, chainPos.c, b);
+    }
+    const caps = [];
+    const simple = [];
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            if (ownerOfDamePiece(b[r][c]) === player) {
+                caps.push(...getCapturesForSquare(r, c, b));
+                simple.push(...getSimpleMovesForSquare(r, c, b));
+            }
+        }
+    }
+    return caps.length > 0 ? caps : simple;
+}
+
+function countDamePieces(player, b = dame.board) {
+    let n = 0;
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (ownerOfDamePiece(b[r][c]) === player) n++;
+    return n;
+}
+
+function executeDameMove(mv) {
+    const cur = dame.turn;
+    const opp = cur === 1 ? 2 : 1;
+    let pieceVal = dame.board[mv.fromR][mv.fromC];
+    dame.board[mv.fromR][mv.fromC] = 0;
+
+    if (mv.isCapture) {
+        const capPx = { x: metrics.pad + (mv.capC + 0.5) * metrics.cell, y: metrics.pad + (mv.capR + 0.5) * metrics.cell };
+        dame.board[mv.capR][mv.capC] = 0;
+        sfx.capture();
+        spawnParticles(capPx.x, capPx.y, DAME_META[opp].color);
+    } else {
+        sfx.step();
+    }
+
+    if (cur === 1 && mv.toR === 0 && pieceVal === 1) {
+        pieceVal = 3;
+        sfx.goalOrKing();
+    } else if (cur === 2 && mv.toR === 7 && pieceVal === 2) {
+        pieceVal = 4;
+        sfx.goalOrKing();
+    }
+
+    dame.board[mv.toR][mv.toC] = pieceVal;
+
+    if (mv.isCapture) {
+        const nextCaps = getCapturesForSquare(mv.toR, mv.toC);
+        if (nextCaps.length > 0) {
+            dame.phase = 'CHAIN_CAPTURE';
+            dame.forcedChainPos = { r: mv.toR, c: mv.toC };
+            dame.selected = { r: mv.toR, c: mv.toC };
+            refreshAllUI(); renderDameBoard(); pushOnlineState();
+            scheduleDameAI();
+            return;
+        }
+    }
+
+    dame.selected = null;
+    dame.forcedChainPos = null;
+
+    if (countDamePieces(opp) === 0 || getAllDameValidMoves(opp, dame.board, null).length === 0) {
+        dame.winner = cur;
+        dame.winReason = countDamePieces(opp) === 0
+            ? `Alle ${DAME_META[opp].name}-Steine wurden geschlagen.`
+            : `${DAME_META[opp].name} hat keinen gültigen Zug mehr.`;
+        dame.phase = 'GAME_OVER';
+        refreshAllUI(); renderDameBoard(); pushOnlineState(); showVictoryModal(true);
+        return;
+    }
+
+    dame.turn = opp;
+    dame.phase = 'SELECT_OR_MOVE';
+    refreshAllUI(); renderDameBoard(); pushOnlineState();
+    scheduleDameAI();
+}
+
+function scheduleDameAI() {
+    if (online.active || hub.gameType !== 'dame' || dame.phase === 'GAME_OVER') return;
+    const role = dame.roles[dame.turn];
+    if (role === 'human') return;
+    const tTurn = dame.turn, tPhase = dame.phase;
+
+    setTimeout(() => {
+        if (online.active || hub.gameType !== 'dame' || dame.turn !== tTurn || dame.phase !== tPhase) return;
+        const moves = getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos);
+        if (!moves.length) return;
+        if (role === 'ai_easy') {
+            executeDameMove(moves[Math.floor(Math.random() * moves.length)]);
+            return;
+        }
+        let best = -9999, pick = moves[0];
+        moves.forEach(m => {
+            let s = Math.random() * 4;
+            if (m.isCapture) s += 140;
+            if ((dame.turn === 1 && m.toR === 0) || (dame.turn === 2 && m.toR === 7)) s += 95;
+            if (s > best) { best = s; pick = m; }
+        });
+        executeDameMove(pick);
+    }, 450);
+}
+
+function renderDameBoard() {
+    const { cell, pad } = metrics;
+    ctx.clearRect(0, 0, metrics.size, metrics.size);
+
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const x = pad + c * cell;
+            const y = pad + r * cell;
+            const darkSq = (r + c) % 2 === 1;
+            ctx.fillStyle = darkSq ? '#5c3718' : '#edd0a4';
+            ctx.fillRect(x, y, cell, cell);
+        }
+    }
+
+    const valid = canControlDame() ? getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos) : [];
+    const activeMoves = dame.selected
+        ? valid.filter(m => m.fromR === dame.selected.r && m.fromC === dame.selected.c)
+        : valid;
+
+    activeMoves.forEach(m => {
+        const cx = pad + (m.toC + 0.5) * cell;
+        const cy = pad + (m.toR + 0.5) * cell;
+        ctx.save();
+        ctx.beginPath(); ctx.arc(cx, cy, cell * 0.22, 0, Math.PI * 2);
+        ctx.fillStyle = m.isCapture ? 'rgba(239, 68, 68, 0.55)' : 'rgba(254, 240, 138, 0.55)';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.restore();
+    });
+
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const val = dame.board[r][c];
+            if (!val) continue;
+            const owner = ownerOfDamePiece(val);
+            const king = isDameKing(val);
+            const meta = DAME_META[owner];
+            const cx = pad + (c + 0.5) * cell;
+            const cy = pad + (r + 0.5) * cell;
+            const pr = cell * 0.34;
+            const sel = dame.selected && dame.selected.r === r && dame.selected.c === c;
+
+            ctx.save();
+            ctx.beginPath(); ctx.arc(cx + 2, cy + 3, pr, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fill();
+
+            const g = ctx.createRadialGradient(cx - pr * 0.3, cy - pr * 0.3, pr * 0.1, cx, cy, pr);
+            g.addColorStop(0, meta.light); g.addColorStop(0.55, meta.color); g.addColorStop(1, meta.dark);
+            ctx.beginPath(); ctx.arc(cx, cy, pr, 0, Math.PI * 2);
+            ctx.fillStyle = g; ctx.fill();
+            ctx.lineWidth = sel ? 3 : 2;
+            ctx.strokeStyle = sel ? '#fef08a' : '#ffffff';
+            ctx.stroke();
+
+            if (king) {
+                ctx.fillStyle = '#fef08a';
+                ctx.font = `bold ${Math.round(pr * 0.95)}px system-ui, sans-serif`;
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText('♛', cx, cy + 1);
+            }
+            ctx.restore();
+        }
+    }
+
+    drawParticles();
+}
+
+// --- 8. GEMEINSAME POINTER-INTERAKTION & SIEGEREHRUNG ---
+canvas.addEventListener('pointerdown', (e) => {
+    if (hub.view !== 'GAME') return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+
+    if (hub.gameType === 'madn') {
+        const p = madn.players[madn.currentIdx];
+        if (madn.phase !== 'SELECT_PIECE' || !canControlMadn(p)) return;
+        const hitR = metrics.cell * 0.62;
+        for (const m of madn.validMoves) {
+            const pc = p.pieces.find(x => x.id === m.pieceId);
+            const cur = madnGridToPx(getMadnPieceGrid(p.id, pc.progress, pc.id).x, getMadnPieceGrid(p.id, pc.progress, pc.id).y);
+            const dst = madnGridToPx(getMadnPieceGrid(p.id, m.toProgress, pc.id).x, getMadnPieceGrid(p.id, m.toProgress, pc.id).y);
+            if (Math.hypot(px - cur.x, py - cur.y) <= hitR || Math.hypot(px - dst.x, py - dst.y) <= hitR) {
+                animateMadnMove(m);
+                return;
+            }
+        }
+    } else if (hub.gameType === 'muehle') {
+        if (!canControlMuehle()) return;
+        const hitR = metrics.step * 0.42;
+        let hitId = null;
+        for (const n of MUEHLE_NODES) {
+            const np = getMuehleNodePx(n.id);
+            if (Math.hypot(px - np.x, py - np.y) <= hitR) { hitId = n.id; break; }
+        }
+        if (hitId === null) return;
+
+        if (muehle.phase === 'PLACE' && muehle.board[hitId] === 0) {
+            executeMuehlePlace(hitId);
+        } else if (muehle.phase === 'REMOVE') {
+            if (getMuehleRemovable(muehle.turn === 1 ? 2 : 1).includes(hitId)) executeMuehleRemove(hitId);
+        } else if (muehle.phase === 'MOVE') {
+            if (muehle.selectedNode === null) {
+                if (muehle.board[hitId] === muehle.turn && getMuehleTargets(hitId, muehle.turn).length > 0) {
+                    muehle.selectedNode = hitId; refreshAllUI(); renderMuehleBoard();
+                }
+            } else if (hitId === muehle.selectedNode) {
+                muehle.selectedNode = null; refreshAllUI(); renderMuehleBoard();
+            } else if (getMuehleTargets(muehle.selectedNode, muehle.turn).includes(hitId)) {
+                executeMuehleMove(muehle.selectedNode, hitId);
+            } else if (muehle.board[hitId] === muehle.turn && getMuehleTargets(hitId, muehle.turn).length > 0) {
+                muehle.selectedNode = hitId; refreshAllUI(); renderMuehleBoard();
+            }
+        }
+    } else if (hub.gameType === 'dame') {
+        if (!canControlDame()) return;
+        const c = Math.floor((px - metrics.pad) / metrics.cell);
+        const r = Math.floor((py - metrics.pad) / metrics.cell);
+        if (r < 0 || r >= 8 || c < 0 || c >= 8) return;
+
+        const valid = getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos);
+        if (dame.phase === 'CHAIN_CAPTURE') {
+            const chainHit = valid.find(m => m.toR === r && m.toC === c);
+            if (chainHit) executeDameMove(chainHit);
+            return;
+        }
+
+        if (dame.selected) {
+            const mv = valid.find(m => m.fromR === dame.selected.r && m.fromC === dame.selected.c && m.toR === r && m.toC === c);
+            if (mv) { executeDameMove(mv); return; }
+        }
+
+        if (valid.some(m => m.fromR === r && m.fromC === c)) {
+            dame.selected = { r, c };
+            refreshAllUI(); renderDameBoard();
+        } else if (dame.selected) {
+            dame.selected = null;
+            refreshAllUI(); renderDameBoard();
+        }
+    }
+});
+
+function deselectBoardSelection() {
+    if (hub.gameType === 'muehle' && muehle.selectedNode !== null) {
+        muehle.selectedNode = null; refreshAllUI(); renderMuehleBoard();
+    } else if (hub.gameType === 'dame' && dame.phase !== 'CHAIN_CAPTURE' && dame.selected) {
+        dame.selected = null; refreshAllUI(); renderDameBoard();
+    }
+}
+
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && hub.view === 'GAME' && hub.gameType === 'madn' && document.getElementById('setup-modal').classList.contains('hidden')) {
+        e.preventDefault();
+        onMadnRollPress();
+    }
+});
+
+function showVictoryModal(playSound) {
+    if (playSound) sfx.victory();
+    const listEl = document.getElementById('victory-rankings');
+    listEl.innerHTML = '';
+
+    if (hub.gameType === 'madn') {
+        const champ = madn.rankings[0];
+        document.getElementById('victory-winner-text').textContent = `${champ.name} gewinnt das Spiel!`;
+        const badges = ['🥇 1. Platz', '🥈 2. Platz', '🥉 3. Platz', '4. Platz'];
+        madn.rankings.forEach((p, idx) => {
+            const def = MADN_DEFS[p.id];
+            listEl.innerHTML += `<div class="ranking-row"><span><strong>${badges[idx]}</strong> • ${p.name}</span><span class="player-color-dot" style="background:${def.color}"></span></div>`;
+        });
+    } else if (hub.gameType === 'muehle') {
+        const w = MUEHLE_META[muehle.winner];
+        document.getElementById('victory-winner-text').textContent = `${w.name} gewinnt! ${muehle.winReason}`;
+    } else if (hub.gameType === 'dame') {
+        const w = DAME_META[dame.winner];
+        document.getElementById('victory-winner-text').textContent = `${w.name} gewinnt! ${dame.winReason}`;
+    } else if (hub.gameType === 'tic') {
+        document.getElementById('victory-winner-text').textContent =
+            tic.winner === 3 ? 'Unentschieden!' : `Spieler ${tic.winner === 1 ? 'X' : 'O'} gewinnt!`;
+    } else if (hub.gameType === 'uno') {
+        document.getElementById('victory-winner-text').textContent =
+            `${normalizeUnoPlayerName(uno.playerNames[uno.winner], uno.winner)} gewinnt das UNO-Spiel!`;
+    } else if (hub.gameType === 'romme') {
+        document.getElementById('victory-winner-text').textContent = `Spieler ${romme.winner} gewinnt das Rommé-Spiel!`;
+    } else if (hub.gameType === 'maumau') {
+        document.getElementById('victory-winner-text').textContent = `Spieler ${maumau.winner} gewinnt das Mau-Mau-Spiel!`;
+    }
+    document.getElementById('victory-modal').classList.remove('hidden');
+}
+
+// --- 9. START & UI-SYNCHRONISATION ---
+function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
+    if (gameType === 'uno') {
+        initUnoLobby(mySeat, playerName);
+    } else if (gameType === 'madn') {
+        madn.players = [{
+            id: mySeat, name: MADN_DEFS[mySeat].name, role: 'human', isAI: false, finished: false,
+            pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
+        }];
+        madn.currentIdx = 0; madn.dice = 6; madn.rollsUsed = 0; madn.phase = 'WAIT_ROLL';
+        madn.rankings = []; madn.validMoves = []; madn.animPiece = null;
+        madn.rules = {
+            threeRolls: document.getElementById('rule-three-rolls')?.checked ?? true,
+            clearStart: document.getElementById('rule-clear-start')?.checked ?? true,
+            forceCapture: document.getElementById('rule-force-capture')?.checked ?? true
+        };
+    } else if (gameType === 'muehle') {
+        muehle.board = Array(24).fill(0); muehle.turn = 1; muehle.phase = 'PLACE'; muehle.stage = 'SETZEN';
+        muehle.unplaced = { 1: 9, 2: 9 }; muehle.roles = { 1: 'human', 2: 'human' };
+        muehle.selectedNode = null; muehle.lastMillNodes = []; muehle.winner = null; muehle.winReason = '';
+    } else {
+        dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
+        dame.roles = { 1: 'human', 2: 'human' }; dame.selected = null; dame.forcedChainPos = null;
+        dame.winner = null; dame.winReason = '';
+    }
+}
+
+async function startOnlineUnoGame() {
+    if (!online.active || hub.gameType !== 'uno' || uno.started || online.mySeat !== uno.hostSeat) return;
+    await syncOnlineStateNow();
+    if (uno.started || online.mySeat !== uno.hostSeat) return;
+    if (uno.playerIds.length < 2) {
+        document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
+        return;
+    }
+
+    uno.roles = Object.fromEntries(uno.playerIds.map(id => [id, 'human']));
+    initUnoGame(uno.playerIds, online.mySeat);
+    uno.hostSeat = online.mySeat;
+    const { data, error } = await sbClient.rpc('start_uno_game', {
+        p_room_code: online.roomCode,
+        p_host_seat: online.mySeat,
+        p_state: buildStatePayload()
+    });
+    if (error || !data || !data.version) {
+        uno.started = false;
+        uno.hands = {};
+        uno.stock = [];
+        uno.discard = [];
+        uno.activeColor = null;
+        refreshAllUI();
+        renderUnoBoard();
+        showOnlineError(error ? error.message : 'Die Partie konnte nicht gestartet werden.');
+        await syncOnlineStateNow();
+        return;
+    }
+    lastOnlineVersion = data.version;
+    logEvent('🃏 Der Gastgeber hat die UNO-Partie gestartet.', '#fcd34d');
+    refreshAllUI();
+    renderUnoBoard();
+}
+
+function startLocalGame() {
+    if (onlineSyncTimer) clearInterval(onlineSyncTimer);
+    onlineSyncTimer = null;
+    online.active = false;
+    online.roomCode = null;
+    lastOnlineVersion = 0;
+
+    const gType = hub.setupGameType;
+
+    if (gType === 'madn') {
+        const list = [];
+        for (let i = 0; i < 4; i++) {
+            const role = document.getElementById(`slot-role-${i}`).value;
+            if (role !== 'none') {
+                list.push({
+                    id: i, name: MADN_DEFS[i].name, role, isAI: role !== 'human', finished: false,
+                    pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
+                });
+            }
+        }
+        if (list.length < 2) {
+            document.getElementById('setup-error').classList.remove('hidden');
+            return;
+        }
+        madn.players = list; madn.currentIdx = 0; madn.dice = 6; madn.rollsUsed = 0;
+        madn.rankings = []; madn.validMoves = []; madn.animPiece = null;
+        madn.rules = {
+            threeRolls: document.getElementById('rule-three-rolls').checked,
+            clearStart: document.getElementById('rule-clear-start').checked,
+            forceCapture: document.getElementById('rule-force-capture').checked
+        };
+        hub.gameType = 'madn';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🎲 Neue Partie Mensch ärgere dich nicht gestartet!', '#fcd34d');
+        requestScreenWakeLock();
+        beginMadnTurn();
+    } else if (gType === 'muehle') {
+        muehle.board = Array(24).fill(0); muehle.turn = 1; muehle.phase = 'PLACE'; muehle.stage = 'SETZEN';
+        muehle.unplaced = { 1: 9, 2: 9 };
+        muehle.roles = {
+            1: document.getElementById('slot-role-1').value,
+            2: document.getElementById('slot-role-2').value
+        };
+        muehle.selectedNode = null; muehle.lastMillNodes = []; muehle.winner = null; muehle.winReason = '';
+        hub.gameType = 'muehle';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('⚪ Neue Mühle-Partie gestartet!', '#fcd34d');
+        requestScreenWakeLock();
+        refreshAllUI(); renderMuehleBoard(); scheduleMuehleAI();
+    } else if (gType === 'tic') {
+        tic.board = Array(9).fill(0);
+        tic.turn = 1;
+        tic.winner = null;
+        tic.roles = {
+            1: document.getElementById('slot-role-1').value,
+            2: document.getElementById('slot-role-2').value
+        };
+        hub.gameType = 'tic';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('❌ Neue Tic-Tac-Toe-Partie gestartet!', '#fcd34d');
+        refreshAllUI(); renderTicBoard(); scheduleTicAI();
+    } else if (gType === 'uno') {
+        const playerIds = [];
+        const roles = {};
+        const playerNames = {};
+        for (let id = 1; id <= 4; id++) {
+            const role = document.getElementById(`slot-role-${id}`).value;
+            if (role !== 'none') {
+                playerIds.push(id);
+                roles[id] = role;
+                playerNames[id] = normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id);
+            }
+        }
+        if (playerIds.length < 2) {
+            document.getElementById('setup-error').classList.remove('hidden');
+            return;
+        }
+        uno.roles = roles;
+        uno.playerNames = playerNames;
+        initUnoGame(playerIds);
+        hub.gameType = 'uno';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🃏 Neue UNO-Partie gestartet!', '#fcd34d');
+        refreshAllUI(); renderUnoBoard(); scheduleUnoAI();
+    } else if (gType === 'romme') {
+        initRommeGame();
+        romme.roles = {
+            1: document.getElementById('slot-role-1').value,
+            2: document.getElementById('slot-role-2').value
+        };
+        hub.gameType = 'romme';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🂡 Neue Rommé-Partie gestartet!', '#fcd34d');
+        refreshAllUI(); renderRommeBoard(); scheduleRommeAI();
+    } else if (gType === 'maumau') {
+        initMauMauGame();
+        maumau.roles = {
+            1: document.getElementById('slot-role-1').value,
+            2: document.getElementById('slot-role-2').value
+        };
+        hub.gameType = 'maumau';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🎴 Neue Mau-Mau-Partie gestartet!', '#fcd34d');
+        refreshAllUI(); renderMauMauBoard(); scheduleMauMauAI();
+    } else if (gType === 'slf') {
+        hub.gameType = 'slf';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🌍 Neue Stadt-Land-Fluss-Runde gestartet!', '#fcd34d');
+        startSlfRound();
+        refreshAllUI();
+    } else {
+        dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
+        dame.roles = {
+            1: document.getElementById('slot-role-1').value,
+            2: document.getElementById('slot-role-2').value
+        };
+        dame.selected = null; dame.forcedChainPos = null; dame.winner = null; dame.winReason = '';
+        hub.gameType = 'dame';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('👑 Neue Dame-Partie gestartet!', '#fcd34d');
+        requestScreenWakeLock();
+        refreshAllUI(); renderDameBoard(); scheduleDameAI();
+    }
+}
+
+function formatRoleName(role, isMe) {
+    if (online.active) return isMe ? 'Du' : 'Mitspieler';
+    if (role === 'ai_smart') return 'KI Schlau';
+    if (role === 'ai_easy') return 'KI Leicht';
+    return 'Mensch';
+}
+
+function refreshAllUI() {
+    if (hub.view !== 'GAME' || !hub.gameType) return;
+
+    const badge = document.getElementById('mode-badge');
+    const shareBtn = document.getElementById('btn-share-room');
+    if (online.active) {
+        badge.textContent = `Raum ${formatRoomCode(online.roomCode)}`;
+        badge.className = 'mode-badge online';
+        shareBtn.classList.add('visible');
+    } else {
+        badge.textContent = 'Lokal';
+        badge.className = 'mode-badge';
+        shareBtn.classList.remove('visible');
+    }
+
+    const madnBox = document.getElementById('madn-controls');
+    const boardBox = document.getElementById('board-hint-box');
+    const grid = document.getElementById('players-grid');
+
+    if (hub.gameType === 'madn') {
+        madnBox.classList.remove('hidden');
+        boardBox.classList.add('hidden');
+        grid.className = 'players-grid four-cols';
+
+        const p = madn.players[madn.currentIdx];
+        if (!p) return;
+        const def = MADN_DEFS[p.id];
+        const mine = canControlMadn(p);
+        document.getElementById('turn-badge-dot').style.backgroundColor = def.color;
+        document.getElementById('turn-player-label').textContent = `${def.name} (${formatRoleName(p.role, p.id === online.mySeat)})`;
+
+        const maxR = hasMadnThreeRolls(p) ? 3 : 1;
+        const att = Math.min(maxR, madn.rollsUsed + (madn.phase === 'WAIT_ROLL' ? 1 : 0));
+        const stBadge = document.getElementById('status-badge');
+        stBadge.textContent = `Versuch ${att}/${maxR}`;
+        stBadge.className = 'badge-pill';
+
+        const btnRoll = document.getElementById('btn-roll');
+        const hint = document.getElementById('madn-hint');
+        if (madn.phase === 'WAIT_ROLL' && mine) {
+            btnRoll.disabled = false;
+            btnRoll.classList.add('btn-roll-active');
+            hint.textContent = 'Tippe auf Würfeln!';
+        } else {
+            btnRoll.disabled = true;
+            btnRoll.classList.remove('btn-roll-active');
+            hint.textContent = madn.phase === 'SELECT_PIECE' ? 'Wähle eine Figur!' : 'Bitte warten...';
+        }
+
+        grid.innerHTML = '';
+        madn.players.forEach((pl, idx) => {
+            const pDef = MADN_DEFS[pl.id];
+            const goal = pl.pieces.filter(x => x.progress >= 40).length;
+            const active = idx === madn.currentIdx && madn.phase !== 'GAME_OVER';
+            grid.innerHTML += `
+                <div class="player-card${active ? ' active' : ''}">
+                    <div class="player-card-top">
+                        <div class="player-name-wrap">
+                            <span class="player-color-dot" style="background:${pDef.color}"></span>
+                            <span class="player-card-name">${pDef.name}</span>
+                        </div>
+                    </div>
+                    <div class="player-card-stats">Ziel: <strong>${goal}/4</strong></div>
+                </div>`;
+        });
+    } else if (hub.gameType === 'muehle') {
+        madnBox.classList.add('hidden');
+        boardBox.classList.remove('hidden');
+        grid.className = 'players-grid';
+
+        const meta = MUEHLE_META[muehle.turn];
+        const mine = canControlMuehle();
+        document.getElementById('turn-badge-dot').style.backgroundColor = meta.color;
+        document.getElementById('turn-player-label').textContent = `${meta.name} (${formatRoleName(muehle.roles[muehle.turn], muehle.turn === online.mySeat)})`;
+
+        const stBadge = document.getElementById('status-badge');
+        const hint = document.getElementById('board-hint');
+        const sub = document.getElementById('board-subhint');
+        const btnDesel = document.getElementById('btn-deselect');
+
+        if (muehle.phase === 'REMOVE') {
+            stBadge.textContent = 'Mühle!'; stBadge.className = 'badge-pill alert';
+            hint.textContent = mine ? 'Entferne einen gegnerischen Stein!' : `${meta.name} wählt einen Stein...`;
+            sub.textContent = 'Geschlossene Mühlen sind geschützt, solange andere Steine frei sind.';
+            btnDesel.classList.add('hidden');
+        } else if (muehle.phase === 'PLACE') {
+            stBadge.textContent = 'Setzphase'; stBadge.className = 'badge-pill';
+            hint.textContent = mine ? 'Setze einen Stein auf ein freies Feld.' : `${meta.name} setzt...`;
+            sub.textContent = `Vorrat ${meta.name}: ${muehle.unplaced[muehle.turn]} Steine.`;
+            btnDesel.classList.add('hidden');
+        } else {
+            stBadge.textContent = muehle.stage === 'SPRINGEN' ? 'Springphase' : 'Zugphase';
+            stBadge.className = 'badge-pill';
+            hint.textContent = mine ? (muehle.selectedNode === null ? 'Wähle einen eigenen Stein.' : 'Wähle ein Ziel.') : `${meta.name} zieht...`;
+            sub.textContent = muehle.stage === 'SPRINGEN' ? 'Freies Springen auf jedes leere Feld.' : 'Zug auf ein freies Nachbarfeld.';
+            btnDesel.classList.toggle('hidden', !mine || muehle.selectedNode === null);
+        }
+
+        grid.innerHTML = '';
+        [1, 2].forEach(id => {
+            const m = MUEHLE_META[id];
+            const active = muehle.turn === id && muehle.phase !== 'GAME_OVER';
+            grid.innerHTML += `
+                <div class="player-card${active ? ' active' : ''}">
+                    <div class="player-card-top">
+                        <div class="player-name-wrap"><span class="player-color-dot" style="background:${m.color}"></span><span class="player-card-name">${m.name}</span></div>
+                    </div>
+                    <div class="player-card-stats">Brett: <strong>${countMuehleOnBoard(id)}</strong> • Vorrat: <strong>${muehle.unplaced[id]}</strong></div>
+                </div>`;
+        });
+    } else if (hub.gameType === 'dame') {
+        madnBox.classList.add('hidden');
+        boardBox.classList.remove('hidden');
+        grid.className = 'players-grid';
+
+        const meta = DAME_META[dame.turn];
+        const mine = canControlDame();
+        document.getElementById('turn-badge-dot').style.backgroundColor = meta.color;
+        document.getElementById('turn-player-label').textContent = `${meta.name} (${formatRoleName(dame.roles[dame.turn], dame.turn === online.mySeat)})`;
+
+        const stBadge = document.getElementById('status-badge');
+        const hint = document.getElementById('board-hint');
+        const sub = document.getElementById('board-subhint');
+        const btnDesel = document.getElementById('btn-deselect');
+
+        const mustCapture = getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos).some(m => m.isCapture);
+        stBadge.textContent = dame.phase === 'CHAIN_CAPTURE' ? 'Mehrfachschlag' : (mustCapture ? 'Schlagzwang' : 'Zug');
+        stBadge.className = `badge-pill${mustCapture ? ' alert' : ''}`;
+        hint.textContent = mine
+            ? (dame.phase === 'CHAIN_CAPTURE' ? 'Schlage weiter!' : (dame.selected ? 'Wähle ein markiertes Zielfeld.' : 'Wähle einen Stein.'))
+            : `${meta.name} ist am Zug...`;
+        sub.textContent = mustCapture ? 'Schlagzug ist Pflicht.' : 'Diagonal auf dunkle Felder ziehen.';
+        btnDesel.classList.toggle('hidden', !mine || dame.phase === 'CHAIN_CAPTURE' || !dame.selected);
+
+        grid.innerHTML = '';
+        [1, 2].forEach(id => {
+            const m = DAME_META[id];
+            const active = dame.turn === id && dame.phase !== 'GAME_OVER';
+            grid.innerHTML += `
+                <div class="player-card${active ? ' active' : ''}">
+                    <div class="player-card-top">
+                        <div class="player-name-wrap"><span class="player-color-dot" style="background:${m.color}"></span><span class="player-card-name">${m.name}</span></div>
+                    </div>
+                    <div class="player-card-stats">Steine: <strong>${countDamePieces(id)}</strong></div>
+                </div>`;
+        });
+    } else {
+        madnBox.classList.add('hidden');
+        boardBox.classList.remove('hidden');
+        grid.className = 'players-grid';
+
+        let title = 'Am Zug';
+        let hint = 'Wähle eine Aktion.';
+        let sub = '';
+        let status = 'Zug';
+        let playerName = 'Spieler';
+        let color = '#fcd34d';
+
+        if (hub.gameType === 'tic') {
+            title = tic.winner ? 'Beendet' : `Spieler ${tic.turn}`;
+            color = tic.turn === 1 ? '#dc2626' : '#2563eb';
+            status = tic.winner ? 'Sieg' : 'Zug';
+            hint = tic.winner ? 'Die Partie ist beendet.' : 'Wähle ein freies Feld.';
+            playerName = tic.turn === 1 ? 'X' : 'O';
+        } else if (hub.gameType === 'uno') {
+            title = !uno.started ? 'Warteraum' : uno.winner ? 'Beendet' : normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn);
+            color = ['#dc2626', '#2563eb', '#eab308', '#16a34a'][uno.turn - 1] || '#fcd34d';
+            status = !uno.started ? `${uno.playerIds.length}/4 Plätze` : uno.winner ? 'Sieg' : `Farbe ${uno.activeColor}`;
+            hint = !uno.started
+                ? (online.mySeat === uno.hostSeat ? 'Warte auf Mitspieler und starte die Partie.' : 'Warte auf den Gastgeber.')
+                : uno.winner ? 'Die Partie ist beendet.' : 'Lege eine gold markierte Karte oder ziehe vom Stapel.';
+            sub = uno.started ? `Hand: ${(uno.hands[uno.turn] || []).length} Karten • Stapel: ${uno.stock.length}` : '';
+            playerName = normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn);
+        } else if (hub.gameType === 'romme') {
+            title = romme.winner ? 'Beendet' : `Spieler ${romme.turn}`;
+            color = romme.turn === 1 ? '#dc2626' : '#2563eb';
+            status = romme.winner ? 'Sieg' : 'Rommé';
+            hint = romme.winner ? 'Die Partie ist beendet.' : (romme.drawn ? 'Lege eine Karte ab.' : 'Ziehe eine Karte.');
+            sub = `Hand: ${romme.hands[romme.turn].length} Karten`;
+            playerName = `Spieler ${romme.turn}`;
+        } else if (hub.gameType === 'maumau') {
+            title = maumau.winner ? 'Beendet' : `Spieler ${maumau.turn}`;
+            color = maumau.turn === 1 ? '#dc2626' : '#2563eb';
+            status = maumau.winner ? 'Sieg' : 'Karten';
+            hint = maumau.winner ? 'Die Partie ist beendet.' : 'Lege passend ab oder ziehe.';
+            sub = `Hand: ${maumau.hands[maumau.turn].length} Karten`;
+            playerName = `Spieler ${maumau.turn}`;
+        } else if (hub.gameType === 'slf') {
+            title = `Runde ${slf.round}`;
+            status = slf.running ? `${slf.seconds}s` : 'Bereit';
+            hint = slf.running ? `Startbuchstabe ${slf.letter}` : 'Runde auswerten.';
+            sub = `${slf.categories.length} Kategorien`;
+            playerName = 'Gemeinsame Runde';
+        }
+
+        document.getElementById('turn-badge-dot').style.backgroundColor = color;
+        document.getElementById('turn-player-label').textContent = playerName;
+        document.getElementById('status-badge').textContent = status;
+        document.getElementById('status-badge').className = 'badge-pill';
+        document.getElementById('board-hint').textContent = hint;
+        document.getElementById('board-subhint').textContent = sub;
+        document.getElementById('btn-deselect').classList.add('hidden');
+
+        grid.innerHTML = '';
+        if (hub.gameType === 'uno') {
+            uno.playerIds.forEach(id => {
+                const playerCard = document.createElement('div');
+                playerCard.className = `player-card${uno.turn === id ? ' active' : ''}`;
+                const top = document.createElement('div');
+                top.className = 'player-card-top';
+                const name = document.createElement('span');
+                name.className = 'player-card-name';
+                name.textContent = normalizeUnoPlayerName(uno.playerNames[id], id);
+                top.appendChild(name);
+                playerCard.appendChild(top);
+
+                const stats = document.createElement('div');
+                stats.className = 'player-card-stats';
+                stats.textContent = `Karten: ${((uno.hands[id] || []).length)}`;
+                playerCard.appendChild(stats);
+                grid.appendChild(playerCard);
+            });
+            return;
+        }
+
+        const playerIds = [1, 2];
+        playerIds.forEach(id => {
+            const active = (hub.gameType === 'tic' && tic.turn === id)
+                || (hub.gameType === 'romme' && romme.turn === id)
+                || (hub.gameType === 'maumau' && maumau.turn === id);
+            let cards = '';
+            if (hub.gameType === 'romme') cards = romme.hands[id].length;
+            if (hub.gameType === 'maumau') cards = maumau.hands[id].length;
+            grid.innerHTML += `
+                <div class="player-card${active ? ' active' : ''}">
+                    <div class="player-card-top"><span class="player-card-name">Spieler ${id}</span></div>
+                    ${cards !== '' ? `<div class="player-card-stats">Karten: <strong>${cards}</strong></div>` : ''}
+                </div>`;
+        });
+    }
+}
+
+function playUnoCard(index, chosenColor = null) {
+    if (!canActUnoTurn() || uno.pendingWildIndex !== null) return;
+    const card = uno.hands[uno.turn][index];
+    if (!canPlayUnoCard(card)) return;
+    const isWild = card.type === 'wild' || card.type === 'wildDraw4';
+    if (isWild && !chosenColor) {
+        if (uno.roles[uno.turn] === 'human') {
+            uno.pendingWildIndex = index;
+            document.getElementById('uno-color-picker').classList.remove('hidden');
+            document.querySelector('#uno-color-picker button[data-uno-color]').focus();
+            return;
+        }
+        chosenColor = chooseUnoAIColor(uno.hands[uno.turn]);
+    }
+    if (isWild && !['Rot', 'Blau', 'Gelb', 'Grün'].includes(chosenColor)) return;
+
+    uno.hands[uno.turn].splice(index, 1);
+    uno.discard.push(card);
+    uno.activeColor = isWild ? chosenColor : card.color;
+    sfx.step();
+    if (!uno.hands[uno.turn].length) {
+        uno.winner = uno.turn;
+        refreshAllUI(); renderUnoBoard(); showVictoryModal(true); pushOnlineState();
+        return;
+    }
+    const currentPlayer = uno.turn;
+    const nextPlayer = getNextUnoPlayer(currentPlayer);
+    const drawCount = card.type === 'draw2' ? 2 : card.type === 'wildDraw4' ? 4 : 0;
+    if (drawCount) {
+        let drawnCount = 0;
+        for (let i = 0; i < drawCount; i++) {
+            const drawnCard = takeUnoCardFromStock();
+            if (!drawnCard) break;
+            uno.hands[nextPlayer].push(drawnCard);
+            drawnCount++;
+        }
+        logEvent(`${normalizeUnoPlayerName(uno.playerNames[nextPlayer], nextPlayer)} zieht ${drawnCount} Karten.`, '#fcd34d');
+        uno.turn = getNextUnoPlayer(nextPlayer);
+    } else if (card.type === 'reverse') {
+        uno.direction *= -1;
+        uno.turn = uno.playerIds.length === 2 ? currentPlayer : getNextUnoPlayer(currentPlayer);
+    } else if (card.type === 'skip') {
+        uno.turn = getNextUnoPlayer(nextPlayer);
+    } else {
+        uno.turn = nextPlayer;
+    }
+    refreshAllUI(); renderUnoBoard();
+    pushOnlineState();
+    scheduleUnoAI();
+}
+
+function drawUnoCard() {
+    if (!canActUnoTurn() || uno.pendingWildIndex !== null) return;
+    const card = takeUnoCardFromStock();
+    if (card) uno.hands[uno.turn].push(card);
+    uno.turn = getNextUnoPlayer(uno.turn);
+    refreshAllUI(); renderUnoBoard();
+    pushOnlineState();
+    scheduleUnoAI();
+}
+
+function takeUnoCardFromStock() {
+    if (!uno.stock.length && uno.discard.length > 1) {
+        const topCard = uno.discard.pop();
+        uno.stock = shuffleCards(uno.discard.splice(0));
+        uno.discard = [topCard];
+    }
+    return uno.stock.pop() || null;
+}
+
+function chooseUnoAIColor(hand) {
+    const counts = { Rot: 0, Blau: 0, Gelb: 0, Grün: 0 };
+    hand.forEach(card => {
+        if (card.color && Object.prototype.hasOwnProperty.call(counts, card.color)) counts[card.color]++;
+    });
+    return Object.keys(counts).reduce((best, color) => counts[color] > counts[best] ? color : best, 'Rot');
+}
+
+function chooseUnoColor(color) {
+    if (!['Rot', 'Blau', 'Gelb', 'Grün'].includes(color) || uno.pendingWildIndex === null) return;
+    const index = uno.pendingWildIndex;
+    uno.pendingWildIndex = null;
+    document.getElementById('uno-color-picker').classList.add('hidden');
+    playUnoCard(index, color);
+}
+
+function cancelUnoColorChoice() {
+    uno.pendingWildIndex = null;
+    document.getElementById('uno-color-picker').classList.add('hidden');
+}
+
+function scheduleUnoAI() {
+    if (online.active || !uno.started || uno.winner || uno.roles[uno.turn] === 'human') return;
+    const turn = uno.turn;
+    setTimeout(() => {
+        if (uno.winner || uno.turn !== turn) return;
+        const index = uno.hands[turn].findIndex(canPlayUnoCard);
+        if (index >= 0) playUnoCard(index);
+        else drawUnoCard();
+    }, 550);
+}
+
+function playMauMauCard(index) {
+    const top = maumau.discard[maumau.discard.length - 1];
+    const card = maumau.hands[maumau.turn][index];
+    if (!card || !canPlayCard(card, top)) return;
+    maumau.hands[maumau.turn].splice(index, 1);
+    maumau.discard.push(card);
+    sfx.step();
+    if (!maumau.hands[maumau.turn].length) {
+        maumau.winner = maumau.turn;
+        refreshAllUI(); renderMauMauBoard(); showVictoryModal(true);
+        return;
+    }
+    maumau.turn = maumau.turn === 1 ? 2 : 1;
+    refreshAllUI(); renderMauMauBoard();
+    scheduleMauMauAI();
+}
+
+function drawMauMauCard() {
+    if (!maumau.stock.length) maumau.stock = shuffleCards(maumau.discard.splice(0, maumau.discard.length - 1));
+    if (!maumau.stock.length) return;
+    maumau.hands[maumau.turn].push(maumau.stock.pop());
+    maumau.turn = maumau.turn === 1 ? 2 : 1;
+    refreshAllUI(); renderMauMauBoard();
+    scheduleMauMauAI();
+}
+
+function scheduleMauMauAI() {
+    if (maumau.winner || maumau.roles[maumau.turn] === 'human') return;
+    const turn = maumau.turn;
+    setTimeout(() => {
+        if (maumau.winner || maumau.turn !== turn) return;
+        const top = maumau.discard[maumau.discard.length - 1];
+        const index = maumau.hands[turn].findIndex(card => canPlayCard(card, top));
+        if (index >= 0) playMauMauCard(index);
+        else drawMauMauCard();
+    }, 550);
+}
+
+function drawRommeCard() {
+    if (romme.drawn || !romme.stock.length) return;
+    romme.hands[romme.turn].push(romme.stock.pop());
+    romme.drawn = true;
+    refreshAllUI(); renderRommeBoard();
+}
+
+function discardRommeCard(index) {
+    if (!romme.drawn || romme.winner) return;
+    const card = romme.hands[romme.turn][index];
+    if (!card) return;
+    romme.hands[romme.turn].splice(index, 1);
+    romme.discard.push(card);
+    sfx.step();
+    if (!romme.hands[romme.turn].length) {
+        romme.winner = romme.turn;
+        refreshAllUI(); renderRommeBoard(); showVictoryModal(true);
+        return;
+    }
+    romme.turn = romme.turn === 1 ? 2 : 1;
+    romme.drawn = false;
+    refreshAllUI(); renderRommeBoard();
+    scheduleRommeAI();
+}
+
+function scheduleRommeAI() {
+    if (romme.winner || romme.roles[romme.turn] === 'human') return;
+    const turn = romme.turn;
+    setTimeout(() => {
+        if (romme.winner || romme.turn !== turn) return;
+        if (!romme.drawn) drawRommeCard();
+        setTimeout(() => {
+            if (romme.turn === turn && romme.drawn) discardRommeCard(romme.hands[turn].length - 1);
+        }, 350);
+    }, 550);
+}
+
+function getCardLayout(hand) {
+    const { size } = metrics;
+    const height = metrics.height || size;
+    const unit = Math.min(size, height);
+    const cardW = unit * 0.11, cardH = unit * 0.17;
+    const maxW = size * 0.92;
+    const gap = Math.min(unit * 0.018, maxW / Math.max(10, hand.length));
+    const w = Math.min(cardW, (maxW - gap * Math.max(0, hand.length - 1)) / Math.max(1, hand.length));
+    const startX = (size - (w * hand.length + gap * Math.max(0, hand.length - 1))) / 2;
+    const y = hub.gameType === 'uno' ? height - cardH - unit * 0.2 : size * 0.66;
+    return { cardW, cardH, w, gap, startX, y };
+}
+
+function startSlfRound() {
+    if (slf.timerId) clearInterval(slf.timerId);
+    const letters = 'ABCDEFGHIKLMNOPRSTUVW';
+    slf.letter = letters[Math.floor(Math.random() * letters.length)];
+    slf.seconds = 60;
+    slf.running = true;
+    slf.answers = {};
+    renderSlfPanel();
+    slf.timerId = setInterval(() => {
+        if (!slf.running) return;
+        slf.seconds--;
+        if (slf.seconds <= 0) {
+            slf.seconds = 0;
+            stopSlfRound();
+        } else {
+            document.getElementById('slf-time').textContent = `${slf.seconds}s`;
+        }
+    }, 1000);
+}
+
+function renderSlfPanel() {
+    const panel = document.getElementById('word-game-panel');
+    panel.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong style="font-size:1.15rem">Buchstabe: ${slf.letter}</strong>
+            <strong id="slf-time" style="color:#fcd34d">${slf.seconds}s</strong>
+        </div>
+        <div class="word-game-grid">
+            ${slf.categories.map((category, index) => `
+                <label class="word-game-field">${category}
+                    <input id="slf-answer-${index}" maxlength="40" placeholder="${slf.letter}...">
+                </label>
+            `).join('')}
+        </div>
+        <button onclick="stopSlfRound()" class="btn-primary-lg">⏹ Runde beenden</button>
+        <button onclick="startSlfRound()" class="btn-secondary">Neue Runde</button>`;
+}
+
+function stopSlfRound() {
+    if (slf.timerId) clearInterval(slf.timerId);
+    slf.timerId = null;
+    slf.running = false;
+    let points = 0;
+    slf.categories.forEach((category, index) => {
+        const input = document.getElementById(`slf-answer-${index}`);
+        const value = input ? input.value.trim() : '';
+        if (value && value.toUpperCase().startsWith(slf.letter)) {
+            slf.answers[category] = value;
+            points++;
+        }
+    });
+    const panel = document.getElementById('word-game-panel');
+    panel.innerHTML = `
+        <div style="text-align:center">
+            <strong style="font-size:1.3rem;color:#fcd34d">${points} gültige Punkte</strong>
+            <p style="margin:8px 0">Buchstabe: ${slf.letter}</p>
+        </div>
+        <div class="word-game-grid">
+            ${slf.categories.map(category => `
+                <div class="word-game-field">${category}<strong>${slf.answers[category] || '—'}</strong></div>
+            `).join('')}
+        </div>
+        <button onclick="startSlfRound()" class="btn-primary-lg">Neue Runde</button>
+        <button onclick="goHome()" class="btn-secondary">Zur Spielauswahl</button>`;
+    refreshAllUI();
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+    if (hub.view !== 'GAME') return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+
+    if (hub.gameType === 'tic') {
+        const pad = metrics.size * 0.08;
+        const cell = (metrics.size - pad * 2) / 3;
+        const c = Math.floor((px - pad) / cell);
+        const r = Math.floor((py - pad) / cell);
+        if (r >= 0 && r < 3 && c >= 0 && c < 3) executeTicMove(r * 3 + c);
+        return;
+    }
+
+    if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
+        const state = hub.gameType === 'uno' ? uno : (hub.gameType === 'romme' ? romme : maumau);
+        if (state.winner) return;
+        const hand = hub.gameType === 'uno' ? getUnoVisibleHand() : state.hands[state.turn];
+        const layout = getCardLayout(hand);
+        for (let i = hand.length - 1; i >= 0; i--) {
+            const x = layout.startX + i * (layout.w + layout.gap);
+            if (px >= x && px <= x + layout.w && py >= layout.y && py <= layout.y + layout.cardH) {
+                if (hub.gameType === 'uno') playUnoCard(i);
+                else if (hub.gameType === 'maumau') playMauMauCard(i);
+                else discardRommeCard(i);
+                return;
+            }
+        }
+
+        const stockX = metrics.size * 0.52;
+        const stockY = hub.gameType === 'uno'
+            ? (metrics.height || metrics.size) * 0.39
+            : metrics.size * 0.22;
+        if (px >= stockX && px <= stockX + layout.cardW && py >= stockY && py <= stockY + layout.cardH) {
+            if (hub.gameType === 'uno') drawUnoCard();
+            else if (hub.gameType === 'maumau') drawMauMauCard();
+            else drawRommeCard();
+        }
+    }
+});
+
+window.addEventListener('load', () => {
+    applyDiceRotation(6);
+});
