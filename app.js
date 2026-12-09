@@ -388,62 +388,161 @@
     function renderCardGameBoard(title, game) {
         const { size } = metrics;
         const height = metrics.height || size;
+        const unit = Math.min(size, height);
+        const isMauMau = title === 'Mau-Mau';
+        const viewSeat = online.active ? online.mySeat : game.turn;
         ctx.clearRect(0, 0, size, height);
         ctx.fillStyle = '#1f4d36';
         ctx.fillRect(0, 0, size, height);
 
         ctx.fillStyle = '#fcd34d';
-        ctx.font = `bold ${Math.max(13, size * 0.035)}px system-ui`;
+        ctx.font = `900 ${Math.max(14, unit * 0.045)}px system-ui`;
         ctx.textAlign = 'left';
-        ctx.fillText(title, size * 0.04, height * 0.08);
+        ctx.fillText(title.toLocaleUpperCase('de-DE'), size * 0.055, height * 0.075);
 
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = `${Math.max(11, size * 0.026)}px system-ui`;
-        game.playerIds.forEach((id, index) => {
-            const x = size * (index + 0.5) / game.playerIds.length;
-            const active = game.turn === id && game.started && !game.winner;
-            ctx.fillStyle = active ? '#fcd34d' : '#f8fafc';
-            const name = normalizeUnoPlayerName(game.playerNames[id], id);
-            ctx.fillText(`${name}: ${(game.hands[id] || []).length}`, x, height * 0.13, size / game.playerIds.length * 0.92);
-        });
+        if (isMauMau) {
+            const opponents = game.playerIds.filter(id => id !== viewSeat);
+            const startX = size * 0.2;
+            const rowWidth = size * 0.76;
+            const seatWidth = rowWidth / Math.max(1, opponents.length);
+            const backW = Math.min(unit * 0.045, seatWidth * 0.12);
+            const backH = unit * 0.08;
+            opponents.forEach((id, index) => {
+                const centerX = startX + seatWidth * (index + 0.5);
+                const count = (game.hands[id] || []).length;
+                const visibleBacks = Math.min(count, 7);
+                const maxBacksWidth = seatWidth * 0.72;
+                const backStep = visibleBacks > 1
+                    ? Math.min(backW + unit * 0.008, (maxBacksWidth - backW) / (visibleBacks - 1))
+                    : 0;
+                const backsWidth = visibleBacks ? backW + (visibleBacks - 1) * backStep : 0;
+                const active = game.turn === id && game.started && !game.winner;
+                ctx.textAlign = 'center';
+                ctx.fillStyle = active ? '#fcd34d' : 'rgba(255, 240, 189, 0.82)';
+                ctx.font = `${active ? '900' : '700'} ${Math.max(8, unit * 0.022)}px system-ui`;
+                const name = normalizeUnoPlayerName(game.playerNames[id], id);
+                ctx.fillText(`${name}${active ? ' · AM ZUG' : ''}`, centerX, height * 0.1, seatWidth * 0.94);
+                for (let cardIndex = 0; cardIndex < visibleBacks; cardIndex++) {
+                    drawCard(
+                        ctx,
+                        centerX - backsWidth / 2 + cardIndex * backStep,
+                        height * 0.125,
+                        backW,
+                        backH,
+                        { rank: '▣' },
+                        true,
+                        0,
+                        title
+                    );
+                }
+                ctx.fillStyle = '#fff0bd';
+                ctx.font = `900 ${Math.max(8, unit * 0.02)}px system-ui`;
+                ctx.fillText(`${count} KARTEN`, centerX, height * 0.22, seatWidth * 0.9);
+            });
+        } else {
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = `${Math.max(11, size * 0.026)}px system-ui`;
+            game.playerIds.forEach((id, index) => {
+                const x = size * (index + 0.5) / game.playerIds.length;
+                const active = game.turn === id && game.started && !game.winner;
+                ctx.fillStyle = active ? '#fcd34d' : '#f8fafc';
+                const name = normalizeUnoPlayerName(game.playerNames[id], id);
+                ctx.fillText(`${name}: ${(game.hands[id] || []).length}`, x, height * 0.13, size / game.playerIds.length * 0.92);
+            });
+        }
 
         const top = game.discard[game.discard.length - 1];
-        const unit = Math.min(size, height);
         const cardW = unit * 0.11, cardH = unit * 0.17;
-        const stockY = height * 0.24;
-        if (top) drawCard(ctx, size * 0.48 - cardW / 2, stockY, cardW, cardH, top, false, 0, title);
+        const stockY = height * (isMauMau ? 0.4 : 0.24);
+        if (isMauMau) {
+            ctx.beginPath();
+            ctx.roundRect(size * 0.31, height * 0.265, size * 0.38, unit * 0.06, unit * 0.03);
+            ctx.fillStyle = 'rgba(5, 28, 19, 0.46)';
+            ctx.fill();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#fff0bd';
+            ctx.font = `800 ${Math.max(8, unit * 0.022)}px system-ui`;
+            ctx.fillText(top ? `PASSEND: FARBE ${top.suit} ODER WERT ${top.rank}` : 'PASSENDE KARTE ABLEGEN', size * 0.5, height * 0.295, size * 0.36);
+            ctx.fillStyle = 'rgba(255, 240, 189, 0.76)';
+            ctx.font = `800 ${Math.max(8, unit * 0.02)}px system-ui`;
+            ctx.fillText('ABLAGE', size * 0.36, height * 0.37);
+            ctx.fillText('NACHZIEHEN', size * 0.575, height * 0.37);
+        }
+        if (top) drawCard(ctx, size * 0.36 - cardW / 2, stockY, cardW, cardH, top, false, 0, title);
         if (game.stock.length) {
+            if (isMauMau && canControlCardGame(game) && game.roles[game.turn] === 'human'
+                && !(game.hands[game.turn] || []).some(card => canPlayCard(card, top))) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.roundRect(size * 0.52 - unit * 0.006, stockY - unit * 0.006, cardW + unit * 0.012, cardH + unit * 0.012, unit * 0.018);
+                ctx.strokeStyle = 'rgba(255, 213, 92, 0.95)';
+                ctx.lineWidth = Math.max(2, unit * 0.008);
+                ctx.shadowColor = 'rgba(255, 193, 57, 0.7)';
+                ctx.shadowBlur = unit * 0.025;
+                ctx.stroke();
+                ctx.restore();
+            }
             drawCard(ctx, size * 0.52, stockY, cardW, cardH, { rank: '▣' }, true, 0, title);
         }
         ctx.fillStyle = '#f8fafc';
         ctx.font = `${Math.max(10, size * 0.021)}px system-ui`;
-        ctx.fillText(`Stapel: ${game.stock.length}`, size * 0.56, stockY + cardH + height * 0.035);
+        ctx.textAlign = 'center';
+        ctx.fillText(isMauMau ? `${game.stock.length} KARTEN` : `Stapel: ${game.stock.length}`, size * 0.575, stockY + cardH + height * (isMauMau ? 0.035 : 0.035));
 
         if (!game.started) {
             syncUnoLobbyPanel();
             return;
         }
 
-        const viewSeat = online.active ? online.mySeat : game.turn;
         const hand = game.hands[viewSeat] || [];
-        const instruction = game.winner
-            ? `${normalizeUnoPlayerName(game.playerNames[game.winner], game.winner)} gewinnt!`
-            : online.active && game.turn !== online.mySeat
-                ? `Warte auf ${normalizeUnoPlayerName(game.playerNames[game.turn], game.turn)} ...`
-                : title === 'Rommé'
-                    ? (game.drawn ? 'Lege eine Karte aus deiner Hand ab.' : 'Tippe auf den Stapel, um eine Karte zu ziehen.')
-                    : 'Lege passend zu Farbe oder Wert ab – oder ziehe eine Karte.';
+        const instruction = isMauMau
+            ? game.winner
+                ? `${normalizeUnoPlayerName(game.playerNames[game.winner], game.winner)} gewinnt!`
+                : online.active && game.turn !== online.mySeat
+                    ? `Warte auf ${normalizeUnoPlayerName(game.playerNames[game.turn], game.turn)} ...`
+                    : 'Lege eine passende Karte oder ziehe vom Stapel.'
+            : game.winner
+                ? `${normalizeUnoPlayerName(game.playerNames[game.winner], game.winner)} gewinnt!`
+                : online.active && game.turn !== online.mySeat
+                    ? `Warte auf ${normalizeUnoPlayerName(game.playerNames[game.turn], game.turn)} ...`
+                    : title === 'Rommé'
+                        ? (game.drawn ? 'Lege eine Karte aus deiner Hand ab.' : 'Tippe auf den Stapel, um eine Karte zu ziehen.')
+                        : 'Lege passend zu Farbe oder Wert ab – oder ziehe eine Karte.';
         ctx.fillStyle = '#fff0bd';
-        ctx.font = `700 ${Math.max(11, size * 0.024)}px system-ui`;
-        ctx.fillText(instruction, size * 0.5, height * 0.2, size * 0.92);
+        ctx.font = `700 ${Math.max(10, unit * 0.024)}px system-ui`;
+        ctx.fillText(instruction, size * 0.5, height * (isMauMau ? 0.335 : 0.2), size * 0.92);
         const maxW = size * 0.92;
         const gap = Math.min(size * 0.018, maxW / Math.max(10, hand.length));
         const w = Math.min(cardW, (maxW - gap * Math.max(0, hand.length - 1)) / Math.max(1, hand.length));
         const startX = (size - (w * hand.length + gap * Math.max(0, hand.length - 1))) / 2;
         const y = height - cardH - height * 0.12;
+        if (isMauMau) {
+            const handLabel = online.active
+                ? game.turn === online.mySeat ? 'DEINE HAND · AM ZUG' : 'DEINE HAND'
+                : `${normalizeUnoPlayerName(game.playerNames[viewSeat], viewSeat)} · ${game.roles[game.turn] === 'human' ? 'AM ZUG' : 'DENKT NACH'}`;
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#fff0bd';
+            ctx.font = `800 ${Math.max(8, unit * 0.022)}px system-ui`;
+            ctx.fillText(handLabel, size * 0.055, y - unit * 0.045);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = 'rgba(255, 240, 189, 0.8)';
+            ctx.fillText(`${hand.length} KARTEN`, size * 0.945, y - unit * 0.045);
+        }
         hand.forEach((card, i) => {
             const fanAngle = (i - (hand.length - 1) / 2) * 0.018;
+            if (isMauMau && canControlCardGame(game) && game.roles[game.turn] === 'human' && canPlayCard(card, top)) {
+                const x = startX + i * (w + gap);
+                ctx.save();
+                ctx.beginPath();
+                ctx.roundRect(x - unit * 0.006, y - unit * 0.006, w + unit * 0.012, cardH + unit * 0.012, unit * 0.018);
+                ctx.strokeStyle = 'rgba(255, 213, 92, 0.95)';
+                ctx.lineWidth = Math.max(2, unit * 0.008);
+                ctx.shadowColor = 'rgba(255, 193, 57, 0.7)';
+                ctx.shadowBlur = unit * 0.025;
+                ctx.stroke();
+                ctx.restore();
+            }
             drawCard(ctx, startX + i * (w + gap), y, w, cardH, card, false, fanAngle, title);
         });
         syncUnoLobbyPanel();
@@ -3947,7 +4046,7 @@ canvas.addEventListener('pointerdown', (e) => {
         const stockX = metrics.size * 0.52;
         const stockY = hub.gameType === 'uno'
             ? (metrics.height || metrics.size) * 0.39
-            : (metrics.height || metrics.size) * 0.24;
+            : (metrics.height || metrics.size) * (hub.gameType === 'maumau' ? 0.4 : 0.24);
         if (px >= stockX && px <= stockX + layout.cardW && py >= stockY && py <= stockY + layout.cardH) {
             if (hub.gameType === 'uno') drawUnoCard();
             else if (hub.gameType === 'maumau') drawMauMauCard();
