@@ -203,26 +203,7 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'uno')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <!-- 6. Rommé -->
-                <article class="game-card" data-game-id="romme" data-game-category="cards">
-                    <button class="game-card-select" type="button" aria-label="Rommé auswählen" onclick="openGameSetup('romme', 'local')"></button>
-                    <div class="game-card-content">
-                        <div class="game-card-top">
-                            <div class="game-emoji-box">🂡</div>
-                            <div style="min-width:0">
-                                <h2 class="game-card-title font-game">Rommé</h2>
-                                <div class="game-card-meta">2 Spieler • Reihen & Gruppen</div>
-                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
-                            </div>
-                        </div>
-                        <p class="game-card-desc" style="margin-top:6px">
-                            Karten aufnehmen, auslegen und passende Reihen oder gleiche Werte bilden.
-                        </p>
-                    </div>
-                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'romme')"><span aria-hidden="true">☆</span></button>
-                </article>
-
-                <!-- 7. Mau-Mau -->
+                <!-- 6. Mau-Mau -->
                 <article class="game-card" data-game-id="maumau" data-game-category="cards">
                     <button class="game-card-select" type="button" aria-label="Mau-Mau auswählen" onclick="openGameSetup('maumau', 'local')"></button>
                     <div class="game-card-content">
@@ -230,7 +211,7 @@
                             <div class="game-emoji-box">🎴</div>
                             <div style="min-width:0">
                                 <h2 class="game-card-title font-game">Mau-Mau</h2>
-                                <div class="game-card-meta">2 Spieler • Karten abwerfen</div>
+                                <div class="game-card-meta">2–4 Spieler • Karten abwerfen</div>
                                 <span class="game-card-recent hidden">Zuletzt gespielt</span>
                             </div>
                         </div>
@@ -241,7 +222,7 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'maumau')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <!-- 8. Stadt-Land-Fluss -->
+                <!-- 7. Stadt-Land-Fluss -->
                 <article class="game-card" data-game-id="slf" data-game-category="word">
                     <button class="game-card-select" type="button" aria-label="Stadt-Land-Fluss auswählen" onclick="openGameSetup('slf', 'local')"></button>
                     <div class="game-card-content">
@@ -268,12 +249,11 @@
                 <div id="board-square" class="wood-frame">
                     <div class="wood-board-inner">
                         <canvas id="gameCanvas"></canvas>
-                        <div id="uno-orientation-notice" class="uno-orientation-notice hidden" role="status" aria-live="polite"></div>
                         <section id="uno-lobby-panel" class="uno-lobby-panel hidden" aria-live="polite">
                             <h2>UNO-Warteraum</h2>
                             <p id="uno-lobby-seats"></p>
                             <p id="uno-lobby-hint"></p>
-                            <button id="uno-lobby-start" class="btn-primary-lg font-game hidden" onclick="startOnlineUnoGame()">
+                            <button id="uno-lobby-start" class="btn-primary-lg font-game hidden" onclick="startOnlineCardGame()">
                                 🃏 Partie starten
                             </button>
                         </section>
@@ -420,7 +400,7 @@
                     </label>
                     <label id="uno-online-player-name-field" class="online-field hidden">
                         <span>Dein Name</span>
-                        <input id="uno-online-player-name" type="text" maxlength="20" autocomplete="nickname" class="ui-input" aria-label="Dein UNO-Name">
+                        <input id="uno-online-player-name" type="text" maxlength="20" autocomplete="nickname" class="ui-input" aria-label="Dein Spielername">
                     </label>
                     <p id="online-setup-note" class="online-setup-note"></p>
 

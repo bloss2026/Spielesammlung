@@ -161,6 +161,21 @@
         uno.hostSeat = hostSeat;
     }
 
+    function initCardGameLobby(gameType, hostSeat, hostName) {
+        const game = gameType === 'romme' ? romme : maumau;
+        game.playerIds = [hostSeat];
+        game.playerNames = { [hostSeat]: normalizeUnoPlayerName(hostName, hostSeat) };
+        game.hands = {};
+        game.stock = [];
+        game.discard = [];
+        game.turn = hostSeat;
+        game.winner = null;
+        game.started = false;
+        game.hostSeat = hostSeat;
+        game.roles = { [hostSeat]: 'human' };
+        if (gameType === 'romme') game.drawn = false;
+    }
+
     function getNextUnoPlayer(playerId, steps = 1) {
         const index = uno.playerIds.indexOf(playerId);
         if (index < 0 || !uno.playerIds.length) return playerId;
@@ -185,19 +200,24 @@
     function syncUnoLobbyPanel() {
         const panel = document.getElementById('uno-lobby-panel');
         if (!panel) return;
-        const showLobby = online.active && hub.gameType === 'uno' && !uno.started;
+        const gameType = hub.gameType;
+        const isCardGame = gameType === 'romme' || gameType === 'maumau';
+        const game = gameType === 'uno' ? uno : isCardGame ? (gameType === 'romme' ? romme : maumau) : null;
+        const showLobby = online.active && game && !game.started;
         panel.classList.toggle('hidden', !showLobby);
         if (!showLobby) return;
 
+        panel.querySelector('h2').textContent = `${gameType === 'uno' ? 'UNO' : gameType === 'romme' ? 'Rommé' : 'Mau-Mau'}-Warteraum`;
         const seats = document.getElementById('uno-lobby-seats');
         const hint = document.getElementById('uno-lobby-hint');
         const start = document.getElementById('uno-lobby-start');
-        seats.textContent = `Beigetreten: ${uno.playerIds.map(id => `${uno.playerNames[id]} (Platz ${id})`).join(' · ')} · ${uno.playerIds.length}/4`;
-        const isHost = online.mySeat === uno.hostSeat;
+        seats.textContent = `Beigetreten: ${game.playerIds.map(id => `${game.playerNames[id]} (Platz ${id})`).join(' · ')} · ${game.playerIds.length}/4`;
+        start.textContent = gameType === 'uno' ? '🃏 Partie starten' : gameType === 'romme' ? '🂡 Partie starten' : '🎴 Partie starten';
+        const isHost = online.mySeat === game.hostSeat;
         start.classList.toggle('hidden', !isHost);
-        start.disabled = uno.playerIds.length < 2;
+        start.disabled = game.playerIds.length < 2;
         hint.textContent = isHost
-            ? (uno.playerIds.length < 2 ? 'Warte auf mindestens einen Mitspieler.' : 'Du kannst die Partie starten.')
+            ? (game.playerIds.length < 2 ? 'Warte auf mindestens einen Mitspieler.' : 'Du kannst die Partie starten.')
             : 'Warte, bis der Gastgeber die Partie startet.';
     }
 
@@ -338,69 +358,95 @@
     function initMauMauGame() {
         const suits = ['♥', '♦', '♣', '♠'];
         maumau.stock = shuffleCards(suits.flatMap(suit => ['7', '8', '9', '10', 'B', 'D', 'K', 'A'].map(rank => ({ suit, rank }))));
-        maumau.hands = { 1: maumau.stock.splice(0, 7), 2: maumau.stock.splice(0, 7) };
+        maumau.hands = Object.fromEntries(maumau.playerIds.map(id => [id, maumau.stock.splice(0, 7)]));
         maumau.discard = [maumau.stock.pop()];
-        maumau.turn = 1;
+        maumau.turn = maumau.playerIds[0];
         maumau.winner = null;
+        maumau.started = true;
     }
 
     function renderMauMauBoard() {
-        renderCardGameBoard('Mau-Mau', maumau.hands, maumau.stock, maumau.discard, maumau.turn);
+        renderCardGameBoard('Mau-Mau', maumau);
     }
 
     function initRommeGame() {
         const suits = ['♥', '♦', '♣', '♠'];
         romme.stock = shuffleCards(suits.flatMap(suit => ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'B', 'D', 'K'].map(rank => ({ suit, rank })))
             .concat([{ rank: 'JOKER', joker: true }, { rank: 'JOKER', joker: true }]));
-        romme.hands = { 1: romme.stock.splice(0, 10), 2: romme.stock.splice(0, 10) };
+        romme.hands = Object.fromEntries(romme.playerIds.map(id => [id, romme.stock.splice(0, 10)]));
         romme.discard = [];
-        romme.turn = 1;
+        romme.turn = romme.playerIds[0];
         romme.drawn = false;
         romme.winner = null;
+        romme.started = true;
     }
 
     function renderRommeBoard() {
-        renderCardGameBoard('Rommé', romme.hands, romme.stock, romme.discard, romme.turn);
+        renderCardGameBoard('Rommé', romme);
     }
 
-    function renderCardGameBoard(title, hands, stock, discard, turn) {
+    function renderCardGameBoard(title, game) {
         const { size } = metrics;
-        ctx.clearRect(0, 0, size, size);
+        const height = metrics.height || size;
+        ctx.clearRect(0, 0, size, height);
         ctx.fillStyle = '#1f4d36';
-        ctx.fillRect(0, 0, size, size);
+        ctx.fillRect(0, 0, size, height);
 
         ctx.fillStyle = '#fcd34d';
         ctx.font = `bold ${Math.max(13, size * 0.035)}px system-ui`;
         ctx.textAlign = 'left';
-        ctx.fillText(title, size * 0.04, size * 0.08);
+        ctx.fillText(title, size * 0.04, height * 0.08);
 
         ctx.textAlign = 'center';
         ctx.fillStyle = '#f8fafc';
         ctx.font = `${Math.max(11, size * 0.026)}px system-ui`;
-        ctx.fillText(`Spieler 1: ${hands[1].length}`, size * 0.25, size * 0.13);
-        ctx.fillText(`Spieler 2: ${hands[2].length}`, size * 0.75, size * 0.13);
-        if (title === 'UNO' && uno.activeColor) {
-            const activeColor = { Rot: '#e52521', Blau: '#1976d2', Gelb: '#f5b800', Grün: '#2e9e44' }[uno.activeColor];
-            ctx.fillStyle = activeColor;
-            ctx.font = `bold ${Math.max(9, size * 0.022)}px system-ui`;
-            ctx.fillText(`Farbe: ${uno.activeColor}`, size * 0.5, size * 0.18);
+        game.playerIds.forEach((id, index) => {
+            const x = size * (index + 0.5) / game.playerIds.length;
+            const active = game.turn === id && game.started && !game.winner;
+            ctx.fillStyle = active ? '#fcd34d' : '#f8fafc';
+            const name = normalizeUnoPlayerName(game.playerNames[id], id);
+            ctx.fillText(`${name}: ${(game.hands[id] || []).length}`, x, height * 0.13, size / game.playerIds.length * 0.92);
+        });
+
+        const top = game.discard[game.discard.length - 1];
+        const unit = Math.min(size, height);
+        const cardW = unit * 0.11, cardH = unit * 0.17;
+        const stockY = height * 0.24;
+        if (top) drawCard(ctx, size * 0.48 - cardW / 2, stockY, cardW, cardH, top, false, 0, title);
+        if (game.stock.length) {
+            drawCard(ctx, size * 0.52, stockY, cardW, cardH, { rank: '▣' }, true, 0, title);
+        }
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `${Math.max(10, size * 0.021)}px system-ui`;
+        ctx.fillText(`Stapel: ${game.stock.length}`, size * 0.56, stockY + cardH + height * 0.035);
+
+        if (!game.started) {
+            syncUnoLobbyPanel();
+            return;
         }
 
-        const top = discard[discard.length - 1];
-        const cardW = size * 0.11, cardH = size * 0.17;
-        if (top) drawCard(ctx, size * 0.48 - cardW / 2, size * 0.22, cardW, cardH, top, false, 0, title);
-        drawCard(ctx, size * 0.52, size * 0.22, cardW, cardH, { color: 'Rückseite', rank: '▣' }, true, 0, title);
-
-        const hand = hands[turn];
+        const viewSeat = online.active ? online.mySeat : game.turn;
+        const hand = game.hands[viewSeat] || [];
+        const instruction = game.winner
+            ? `${normalizeUnoPlayerName(game.playerNames[game.winner], game.winner)} gewinnt!`
+            : online.active && game.turn !== online.mySeat
+                ? `Warte auf ${normalizeUnoPlayerName(game.playerNames[game.turn], game.turn)} ...`
+                : title === 'Rommé'
+                    ? (game.drawn ? 'Lege eine Karte aus deiner Hand ab.' : 'Tippe auf den Stapel, um eine Karte zu ziehen.')
+                    : 'Lege passend zu Farbe oder Wert ab – oder ziehe eine Karte.';
+        ctx.fillStyle = '#fff0bd';
+        ctx.font = `700 ${Math.max(11, size * 0.024)}px system-ui`;
+        ctx.fillText(instruction, size * 0.5, height * 0.2, size * 0.92);
         const maxW = size * 0.92;
         const gap = Math.min(size * 0.018, maxW / Math.max(10, hand.length));
         const w = Math.min(cardW, (maxW - gap * Math.max(0, hand.length - 1)) / Math.max(1, hand.length));
         const startX = (size - (w * hand.length + gap * Math.max(0, hand.length - 1))) / 2;
-        const y = size * 0.66;
+        const y = height - cardH - height * 0.12;
         hand.forEach((card, i) => {
             const fanAngle = (i - (hand.length - 1) / 2) * 0.018;
             drawCard(ctx, startX + i * (w + gap), y, w, cardH, card, false, fanAngle, title);
         });
+        syncUnoLobbyPanel();
     }
 
     function drawCard(context, x, y, w, h, card, back = false, angle = 0, gameTitle = '') {
@@ -693,71 +739,6 @@ async function requestScreenWakeLock() {
     } catch (_) {}
 }
 
-let unoOrientationRequestId = 0;
-let unoOrientationNoticeTimer = null;
-
-function hideUnoOrientationNotice() {
-    if (unoOrientationNoticeTimer !== null) {
-        clearTimeout(unoOrientationNoticeTimer);
-        unoOrientationNoticeTimer = null;
-    }
-    document.getElementById('uno-orientation-notice').classList.add('hidden');
-}
-
-function showUnoOrientationNotice(message) {
-    const notice = document.getElementById('uno-orientation-notice');
-    notice.textContent = message;
-    notice.classList.remove('hidden');
-    if (unoOrientationNoticeTimer !== null) clearTimeout(unoOrientationNoticeTimer);
-    unoOrientationNoticeTimer = setTimeout(hideUnoOrientationNotice, 6000);
-}
-
-function releaseUnoOrientation() {
-    unoOrientationRequestId++;
-    const orientation = window.screen && window.screen.orientation;
-    if (orientation && typeof orientation.unlock === 'function') {
-        try {
-            orientation.unlock();
-        } catch (error) {
-            console.warn('Die Bildschirmausrichtung konnte nicht freigegeben werden.', error);
-        }
-    }
-    hideUnoOrientationNotice();
-}
-
-function requestUnoLandscape() {
-    if (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) return;
-
-    const orientation = window.screen && window.screen.orientation;
-    if (!orientation || typeof orientation.lock !== 'function') {
-        showUnoOrientationNotice('Automatische Drehung nicht verfügbar – bitte Gerät ins Querformat drehen.');
-        return;
-    }
-
-    const requestId = ++unoOrientationRequestId;
-    try {
-        orientation.lock('landscape').then(() => {
-            if (requestId !== unoOrientationRequestId || hub.view !== 'GAME' || hub.gameType !== 'uno') {
-                try {
-                    orientation.unlock();
-                } catch (error) {
-                    console.warn('Die Bildschirmausrichtung konnte nicht freigegeben werden.', error);
-                }
-                return;
-            }
-            hideUnoOrientationNotice();
-        }).catch(error => {
-            console.warn('Das Smartphone konnte nicht automatisch ins Querformat wechseln.', error);
-            if (requestId === unoOrientationRequestId && hub.view === 'GAME' && hub.gameType === 'uno') {
-                showUnoOrientationNotice('Automatische Drehung nicht verfügbar – bitte Gerät ins Querformat drehen.');
-            }
-        });
-    } catch (error) {
-        console.warn('Das Smartphone konnte nicht automatisch ins Querformat wechseln.', error);
-        showUnoOrientationNotice('Automatische Drehung nicht verfügbar – bitte Gerät ins Querformat drehen.');
-    }
-}
-
 // --- 1. WEB AUDIO SYNTHESIZER ---
 class SoundFX {
     constructor() {
@@ -924,6 +905,23 @@ function buildStatePayload() {
             winner: uno.winner
         };
     }
+    if (hub.gameType === 'romme' || hub.gameType === 'maumau') {
+        const game = hub.gameType === 'romme' ? romme : maumau;
+        return {
+            gameType: hub.gameType,
+            playerIds: game.playerIds,
+            playerNames: game.playerNames,
+            hands: game.hands,
+            stock: game.stock,
+            discard: game.discard,
+            turn: game.turn,
+            roles: game.roles,
+            started: game.started,
+            hostSeat: game.hostSeat,
+            winner: game.winner,
+            ...(hub.gameType === 'romme' ? { drawn: game.drawn } : {})
+        };
+    }
     if (hub.gameType === 'madn') {
         return {
             gameType: 'madn',
@@ -977,7 +975,54 @@ function applyRemotePayload(payload) {
         applyMuehleRemote(payload);
     } else if (payload.gameType === 'dame') {
         applyDameRemote(payload);
+    } else if (payload.gameType === 'romme' || payload.gameType === 'maumau') {
+        applyRemoteCardGame(payload);
     }
+}
+
+function applyRemoteCardGame(payload) {
+    const game = payload.gameType === 'romme' ? romme : maumau;
+    const playerIds = Array.isArray(payload.playerIds) ? payload.playerIds : [];
+    const playerNames = payload.playerNames && typeof payload.playerNames === 'object'
+        ? payload.playerNames
+        : {};
+    const validSeats = playerIds.length >= 1
+        && playerIds.length <= 4
+        && playerIds.every(id => Number.isInteger(id) && id >= 1 && id <= 4)
+        && new Set(playerIds).size === playerIds.length;
+    const validState = payload.started === false
+        ? payload.hands && typeof payload.hands === 'object'
+            && Array.isArray(payload.stock) && Array.isArray(payload.discard)
+            && payload.roles && typeof payload.roles === 'object'
+        : payload.started === true
+            && payload.hands && playerIds.every(id => Array.isArray(payload.hands[id]))
+            && Array.isArray(payload.stock) && Array.isArray(payload.discard)
+            && payload.roles && typeof payload.roles === 'object';
+    if (!validSeats || !validState || !playerIds.includes(payload.turn)
+        || (payload.hostSeat !== null && !playerIds.includes(payload.hostSeat))
+        || (payload.winner !== null && !playerIds.includes(payload.winner))) {
+        showOnlineError(`Der ${payload.gameType === 'romme' ? 'Rommé' : 'Mau-Mau'}-Raum enthält einen ungültigen Spielzustand.`);
+        return;
+    }
+
+    game.playerIds = playerIds;
+    game.playerNames = Object.fromEntries(playerIds.map(id => [
+        id,
+        normalizeUnoPlayerName(playerNames[id], id)
+    ]));
+    game.hands = payload.hands;
+    game.stock = payload.stock;
+    game.discard = payload.discard;
+    game.turn = payload.turn;
+    game.roles = payload.roles;
+    game.started = payload.started;
+    game.hostSeat = payload.hostSeat;
+    game.winner = payload.winner;
+    if (payload.gameType === 'romme') game.drawn = payload.drawn === true;
+    refreshAllUI();
+    if (payload.gameType === 'romme') renderRommeBoard();
+    else renderMauMauBoard();
+    if (game.winner) showVictoryModal(false);
 }
 
 function applyUnoRemote(payload) {
@@ -1081,7 +1126,7 @@ async function createOnlineRoom() {
 
     const gType = hub.setupGameType;
     const mySeat = parseInt(document.getElementById('online-seat-select').value, 10);
-    const playerName = gType === 'uno'
+    const playerName = ['uno', 'romme', 'maumau'].includes(gType)
         ? normalizeUnoPlayerName(document.getElementById('uno-online-player-name').value, mySeat)
         : '';
     hub.gameType = gType;
@@ -1126,6 +1171,8 @@ async function createOnlineRoom() {
     updateBoardDimensions();
     refreshAllUI();
     if (gType === 'uno') renderUnoBoard();
+    else if (gType === 'romme') renderRommeBoard();
+    else if (gType === 'maumau') renderMauMauBoard();
 }
 
 async function joinOnlineRoom() {
@@ -1174,6 +1221,34 @@ async function joinOnlineRoom() {
         });
         if (joinError || !joined || !joined.state) {
             msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der UNO-Platz konnte nicht reserviert werden.';
+            return;
+        }
+        online.active = true;
+        online.roomCode = roomCode;
+        online.mySeat = mySeat;
+        lastOnlineVersion = joined.version;
+        applyRemotePayload(joined.state);
+    } else if (['romme', 'maumau'].includes(data.state.gameType)) {
+        const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
+        if (occupiedSeats.includes(mySeat)) {
+            const freeSeat = [1, 2, 3, 4].find(seat => !occupiedSeats.includes(seat));
+            if (!freeSeat) {
+                msg.textContent = 'Alle vier Plätze sind bereits belegt.';
+                return;
+            }
+            mySeat = freeSeat;
+            document.getElementById('online-seat-select').value = String(freeSeat);
+            if (playerNameInput.dataset.customized !== 'true') {
+                playerNameInput.value = `Spieler ${freeSeat}`;
+            }
+        }
+        const { data: joined, error: joinError } = await sbClient.rpc('join_card_game', {
+            p_room_code: roomCode,
+            p_seat: mySeat,
+            p_name: normalizeUnoPlayerName(playerNameInput.value, mySeat)
+        });
+        if (joinError || !joined || !joined.state) {
+            msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der Platz konnte nicht reserviert werden.';
             return;
         }
         online.active = true;
@@ -1457,20 +1532,28 @@ const uno = {
 };
 
 const romme = {
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
     hands: { 1: [], 2: [] },
     stock: [],
     discard: [],
     turn: 1,
     drawn: false,
+    started: true,
+    hostSeat: null,
     roles: { 1: 'human', 2: 'ai_easy' },
     winner: null
 };
 
 const maumau = {
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
     hands: { 1: [], 2: [] },
     stock: [],
     discard: [],
     turn: 1,
+    started: true,
+    hostSeat: null,
     roles: { 1: 'human', 2: 'ai_easy' },
     winner: null
 };
@@ -1486,7 +1569,6 @@ const slf = {
 };
 
 function goHome() {
-    releaseUnoOrientation();
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = null;
     online.active = false;
@@ -1519,8 +1601,7 @@ function enterGameView() {
     document.getElementById('home-view').classList.add('hidden');
     document.getElementById('game-view').classList.remove('hidden');
     document.getElementById('game-view').classList.toggle('uno-game', hub.gameType === 'uno');
-    if (hub.gameType === 'uno') requestUnoLandscape();
-    else releaseUnoOrientation();
+    document.getElementById('game-view').classList.toggle('card-game', ['romme', 'maumau'].includes(hub.gameType));
 
     document.getElementById('btn-home').classList.remove('hidden');
     document.getElementById('btn-toggle-log').classList.remove('hidden');
@@ -1536,17 +1617,19 @@ function enterGameView() {
 function openGameSetup(gameType, tab = 'local') {
     hub.setupGameType = gameType;
     const info = GAME_INFO[gameType];
-    const onlineSupported = ['madn', 'muehle', 'dame', 'uno'].includes(gameType);
+    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau'].includes(gameType);
     document.getElementById('tab-btn-online').classList.toggle('hidden', !onlineSupported);
     if (!onlineSupported) tab = 'local';
     document.getElementById('setup-game-pill').textContent = info.title;
     document.getElementById('setup-game-title').textContent = `${info.icon} ${info.title}`;
     document.getElementById('setup-error').classList.add('hidden');
     document.getElementById('online-status-msg').textContent = '';
-    document.getElementById('online-setup-note').textContent = gameType === 'uno'
-        ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
-            + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
-        : '';
+    document.getElementById('online-setup-note').textContent = ['romme', 'maumau'].includes(gameType)
+        ? 'Für bestehende Supabase-Installationen: Führe CardGamesOnlineMigration.sql nach UnoShortRoomCodesMigration.sql aus. Karten sind nicht vor technischer Einsicht geschützt.'
+        : gameType === 'uno'
+            ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
+                + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
+            : '';
 
     document.getElementById('madn-rules-box').classList.toggle('hidden', gameType !== 'madn');
 
@@ -1557,7 +1640,7 @@ function openGameSetup(gameType, tab = 'local') {
     const onlineNameInput = document.getElementById('uno-online-player-name');
     slotsEl.innerHTML = '';
     seatSelect.innerHTML = '';
-    onlineNameField.classList.toggle('hidden', gameType !== 'uno');
+    onlineNameField.classList.toggle('hidden', !['uno', 'romme', 'maumau'].includes(gameType));
 
     if (gameType === 'madn') {
         const defs = [
@@ -1603,20 +1686,28 @@ function openGameSetup(gameType, tab = 'local') {
             `<option value="${index + 1}">Spieler ${index + 1}</option>`
         ).join('');
         if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
-        onlineNameInput.value = `Spieler ${seatSelect.value || 1}`;
-        onlineNameInput.dataset.customized = 'false';
-        if (onlineNameInput.dataset.bound !== 'true') {
-            seatSelect.addEventListener('change', () => {
-                if (onlineNameInput.dataset.customized !== 'true') {
-                    onlineNameInput.value = `Spieler ${seatSelect.value}`;
-                }
-            });
-            onlineNameInput.addEventListener('input', () => {
-                onlineNameInput.dataset.customized = 'true';
-            });
-            onlineNameInput.dataset.bound = 'true';
-        }
-    } else if (['tic', 'romme', 'maumau', 'slf'].includes(gameType)) {
+    } else if (['romme', 'maumau'].includes(gameType)) {
+        const colors = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
+        slotsEl.innerHTML = Array.from({ length: 4 }, (_, index) => {
+            const id = index + 1;
+            const defaultRole = id === 1 ? 'human' : id === 2 ? 'ai_easy' : 'none';
+            return `
+                <div class="slot-row uno-slot-row">
+                    <div class="slot-label-wrap"><span class="slot-dot" style="background:${colors[index]}"></span><span>Spieler ${id}</span></div>
+                    <input id="slot-name-${id}" type="text" maxlength="20" value="Spieler ${id}" class="ui-input" aria-label="Name Spieler ${id}">
+                    <select id="slot-role-${id}" class="ui-select">
+                        <option value="human" ${defaultRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
+                        <option value="ai_easy" ${defaultRole === 'ai_easy' ? 'selected' : ''}>🤖 KI (Leicht)</option>
+                        <option value="ai_smart">🧠 KI (Schlau)</option>
+                        <option value="none" ${defaultRole === 'none' ? 'selected' : ''}>🚫 Aus</option>
+                    </select>
+                </div>`;
+        }).join('');
+        seatSelect.innerHTML = Array.from({ length: 4 }, (_, index) =>
+            `<option value="${index + 1}">Spieler ${index + 1}</option>`
+        ).join('');
+        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
+    } else if (['tic', 'slf'].includes(gameType)) {
         const labels = gameType === 'slf'
             ? ['Spieler 1', 'Spieler 2']
             : ['Spieler 1', 'Spieler 2'];
@@ -1666,6 +1757,23 @@ function openGameSetup(gameType, tab = 'local') {
             <option value="1">${p1Label}</option>
             <option value="2">${p2Label}</option>`;
         if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
+    }
+
+    if (['uno', 'romme', 'maumau'].includes(gameType)) {
+        onlineNameInput.value = `Spieler ${seatSelect.value || 1}`;
+        onlineNameInput.dataset.customized = 'false';
+        onlineNameInput.setAttribute('aria-label', `Dein ${info.title}-Name`);
+        if (onlineNameInput.dataset.bound !== 'true') {
+            seatSelect.addEventListener('change', () => {
+                if (onlineNameInput.dataset.customized !== 'true') {
+                    onlineNameInput.value = `Spieler ${seatSelect.value}`;
+                }
+            });
+            onlineNameInput.addEventListener('input', () => {
+                onlineNameInput.dataset.customized = 'true';
+            });
+            onlineNameInput.dataset.bound = 'true';
+        }
     }
 
     switchSetupTab(tab);
@@ -1729,7 +1837,7 @@ let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
 function updateBoardDimensions() {
     if (!boardWrapper || !boardSquare || hub.view !== 'GAME') return;
     const rect = boardWrapper.getBoundingClientRect();
-    if (hub.gameType === 'uno') {
+    if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
         boardSquare.style.width = `${Math.floor(rect.width)}px`;
         boardSquare.style.height = `${Math.floor(rect.height)}px`;
     } else {
@@ -2987,9 +3095,11 @@ function showVictoryModal(playSound) {
         document.getElementById('victory-winner-text').textContent =
             `${normalizeUnoPlayerName(uno.playerNames[uno.winner], uno.winner)} gewinnt das UNO-Spiel!`;
     } else if (hub.gameType === 'romme') {
-        document.getElementById('victory-winner-text').textContent = `Spieler ${romme.winner} gewinnt das Rommé-Spiel!`;
+        document.getElementById('victory-winner-text').textContent =
+            `${normalizeUnoPlayerName(romme.playerNames[romme.winner], romme.winner)} gewinnt das Rommé-Spiel!`;
     } else if (hub.gameType === 'maumau') {
-        document.getElementById('victory-winner-text').textContent = `Spieler ${maumau.winner} gewinnt das Mau-Mau-Spiel!`;
+        document.getElementById('victory-winner-text').textContent =
+            `${normalizeUnoPlayerName(maumau.playerNames[maumau.winner], maumau.winner)} gewinnt das Mau-Mau-Spiel!`;
     }
     document.getElementById('victory-modal').classList.remove('hidden');
 }
@@ -2998,6 +3108,8 @@ function showVictoryModal(playSound) {
 function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
     if (gameType === 'uno') {
         initUnoLobby(mySeat, playerName);
+    } else if (gameType === 'romme' || gameType === 'maumau') {
+        initCardGameLobby(gameType, mySeat, playerName);
     } else if (gameType === 'madn') {
         madn.players = [{
             id: mySeat, name: MADN_DEFS[mySeat].name, role: 'human', isAI: false, finished: false,
@@ -3054,6 +3166,47 @@ async function startOnlineUnoGame() {
     logEvent('🃏 Der Gastgeber hat die UNO-Partie gestartet.', '#fcd34d');
     refreshAllUI();
     renderUnoBoard();
+}
+
+async function startOnlineCardGame() {
+    if (hub.gameType === 'uno') return startOnlineUnoGame();
+    if (!online.active || !['romme', 'maumau'].includes(hub.gameType)) return;
+    const game = hub.gameType === 'romme' ? romme : maumau;
+    if (game.started || online.mySeat !== game.hostSeat) return;
+    await syncOnlineStateNow();
+    if (game.started || online.mySeat !== game.hostSeat) return;
+    if (game.playerIds.length < 2) {
+        document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
+        return;
+    }
+
+    game.roles = Object.fromEntries(game.playerIds.map(id => [id, 'human']));
+    if (hub.gameType === 'romme') initRommeGame();
+    else initMauMauGame();
+    game.hostSeat = online.mySeat;
+    const { data, error } = await sbClient.rpc('start_card_game', {
+        p_room_code: online.roomCode,
+        p_host_seat: online.mySeat,
+        p_state: buildStatePayload()
+    });
+    if (error || !data || !data.version) {
+        game.started = false;
+        game.hands = {};
+        game.stock = [];
+        game.discard = [];
+        game.winner = null;
+        refreshAllUI();
+        if (hub.gameType === 'romme') renderRommeBoard();
+        else renderMauMauBoard();
+        showOnlineError(error ? error.message : 'Die Partie konnte nicht gestartet werden.');
+        await syncOnlineStateNow();
+        return;
+    }
+    lastOnlineVersion = data.version;
+    logEvent(`🃏 ${hub.gameType === 'romme' ? 'Rommé' : 'Mau-Mau'} wurde gestartet.`, '#fcd34d');
+    refreshAllUI();
+    if (hub.gameType === 'romme') renderRommeBoard();
+    else renderMauMauBoard();
 }
 
 function startLocalGame() {
@@ -3148,30 +3301,42 @@ function startLocalGame() {
         document.getElementById('game-log').innerHTML = '';
         logEvent('🃏 Neue UNO-Partie gestartet!', '#fcd34d');
         refreshAllUI(); renderUnoBoard(); scheduleUnoAI();
-    } else if (gType === 'romme') {
-        initRommeGame();
-        romme.roles = {
-            1: document.getElementById('slot-role-1').value,
-            2: document.getElementById('slot-role-2').value
-        };
-        hub.gameType = 'romme';
+    } else if (gType === 'romme' || gType === 'maumau') {
+        const game = gType === 'romme' ? romme : maumau;
+        const playerIds = [];
+        const roles = {};
+        const playerNames = {};
+        for (let id = 1; id <= 4; id++) {
+            const role = document.getElementById(`slot-role-${id}`).value;
+            if (role !== 'none') {
+                playerIds.push(id);
+                roles[id] = role;
+                playerNames[id] = normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id);
+            }
+        }
+        if (playerIds.length < 2) {
+            document.getElementById('setup-error').classList.remove('hidden');
+            return;
+        }
+        game.playerIds = playerIds;
+        game.playerNames = playerNames;
+        game.roles = roles;
+        game.hostSeat = null;
+        if (gType === 'romme') initRommeGame();
+        else initMauMauGame();
+        hub.gameType = gType;
         closeSetupModal();
         enterGameView();
         document.getElementById('game-log').innerHTML = '';
-        logEvent('🂡 Neue Rommé-Partie gestartet!', '#fcd34d');
-        refreshAllUI(); renderRommeBoard(); scheduleRommeAI();
-    } else if (gType === 'maumau') {
-        initMauMauGame();
-        maumau.roles = {
-            1: document.getElementById('slot-role-1').value,
-            2: document.getElementById('slot-role-2').value
-        };
-        hub.gameType = 'maumau';
-        closeSetupModal();
-        enterGameView();
-        document.getElementById('game-log').innerHTML = '';
-        logEvent('🎴 Neue Mau-Mau-Partie gestartet!', '#fcd34d');
-        refreshAllUI(); renderMauMauBoard(); scheduleMauMauAI();
+        logEvent(gType === 'romme' ? '🂡 Neue Rommé-Partie gestartet!' : '🎴 Neue Mau-Mau-Partie gestartet!', '#fcd34d');
+        refreshAllUI();
+        if (gType === 'romme') {
+            renderRommeBoard();
+            scheduleRommeAI();
+        } else {
+            renderMauMauBoard();
+            scheduleMauMauAI();
+        }
     } else if (gType === 'slf') {
         hub.gameType = 'slf';
         closeSetupModal();
@@ -3377,20 +3542,20 @@ function refreshAllUI() {
                 : uno.winner ? 'Die Partie ist beendet.' : 'Lege eine gold markierte Karte oder ziehe vom Stapel.';
             sub = uno.started ? `Hand: ${(uno.hands[uno.turn] || []).length} Karten • Stapel: ${uno.stock.length}` : '';
             playerName = normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn);
-        } else if (hub.gameType === 'romme') {
-            title = romme.winner ? 'Beendet' : `Spieler ${romme.turn}`;
-            color = romme.turn === 1 ? '#dc2626' : '#2563eb';
-            status = romme.winner ? 'Sieg' : 'Rommé';
-            hint = romme.winner ? 'Die Partie ist beendet.' : (romme.drawn ? 'Lege eine Karte ab.' : 'Ziehe eine Karte.');
-            sub = `Hand: ${romme.hands[romme.turn].length} Karten`;
-            playerName = `Spieler ${romme.turn}`;
-        } else if (hub.gameType === 'maumau') {
-            title = maumau.winner ? 'Beendet' : `Spieler ${maumau.turn}`;
-            color = maumau.turn === 1 ? '#dc2626' : '#2563eb';
-            status = maumau.winner ? 'Sieg' : 'Karten';
-            hint = maumau.winner ? 'Die Partie ist beendet.' : 'Lege passend ab oder ziehe.';
-            sub = `Hand: ${maumau.hands[maumau.turn].length} Karten`;
-            playerName = `Spieler ${maumau.turn}`;
+        } else if (hub.gameType === 'romme' || hub.gameType === 'maumau') {
+            const game = hub.gameType === 'romme' ? romme : maumau;
+            const gameTitle = hub.gameType === 'romme' ? 'Rommé' : 'Mau-Mau';
+            const playerColors = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
+            title = !game.started ? 'Warteraum' : game.winner ? 'Beendet' : normalizeUnoPlayerName(game.playerNames[game.turn], game.turn);
+            color = playerColors[game.playerIds.indexOf(game.turn)] || '#fcd34d';
+            status = !game.started ? `${game.playerIds.length}/4 Plätze` : game.winner ? 'Sieg' : gameTitle;
+            hint = !game.started
+                ? (online.mySeat === game.hostSeat ? 'Warte auf Mitspieler und starte die Partie.' : 'Warte auf den Gastgeber.')
+                : game.winner ? 'Die Partie ist beendet.' : hub.gameType === 'romme'
+                    ? (game.drawn ? 'Lege eine Karte ab.' : 'Ziehe eine Karte.')
+                    : 'Lege passend ab oder ziehe.';
+            sub = game.started ? `Hand: ${(game.hands[game.turn] || []).length} Karten • Stapel: ${game.stock.length}` : '';
+            playerName = game.started ? normalizeUnoPlayerName(game.playerNames[game.turn], game.turn) : gameTitle;
         } else if (hub.gameType === 'slf') {
             title = `Runde ${slf.round}`;
             status = slf.running ? `${slf.seconds}s` : 'Bereit';
@@ -3423,6 +3588,28 @@ function refreshAllUI() {
                 const stats = document.createElement('div');
                 stats.className = 'player-card-stats';
                 stats.textContent = `Karten: ${((uno.hands[id] || []).length)}`;
+                playerCard.appendChild(stats);
+                grid.appendChild(playerCard);
+            });
+            return;
+        }
+
+        if (hub.gameType === 'romme' || hub.gameType === 'maumau') {
+            const game = hub.gameType === 'romme' ? romme : maumau;
+            grid.className = 'players-grid four-cols';
+            game.playerIds.forEach(id => {
+                const playerCard = document.createElement('div');
+                playerCard.className = `player-card${game.started && game.turn === id && !game.winner ? ' active' : ''}`;
+                const name = document.createElement('span');
+                name.className = 'player-card-name';
+                name.textContent = normalizeUnoPlayerName(game.playerNames[id], id);
+                const top = document.createElement('div');
+                top.className = 'player-card-top';
+                top.appendChild(name);
+                playerCard.appendChild(top);
+                const stats = document.createElement('div');
+                stats.className = 'player-card-stats';
+                stats.textContent = game.started ? `Karten: ${(game.hands[id] || []).length}` : `Platz ${id}`;
                 playerCard.appendChild(stats);
                 grid.appendChild(playerCard);
             });
@@ -3549,6 +3736,7 @@ function scheduleUnoAI() {
 }
 
 function playMauMauCard(index) {
+    if (!canControlCardGame(maumau)) return;
     const top = maumau.discard[maumau.discard.length - 1];
     const card = maumau.hands[maumau.turn][index];
     if (!card || !canPlayCard(card, top)) return;
@@ -3558,24 +3746,24 @@ function playMauMauCard(index) {
     if (!maumau.hands[maumau.turn].length) {
         maumau.winner = maumau.turn;
         refreshAllUI(); renderMauMauBoard(); showVictoryModal(true);
+        if (online.active) pushOnlineState();
         return;
     }
-    maumau.turn = maumau.turn === 1 ? 2 : 1;
-    refreshAllUI(); renderMauMauBoard();
-    scheduleMauMauAI();
+    advanceCardGameTurn(maumau);
+    finishCardGameTurn('maumau');
 }
 
 function drawMauMauCard() {
+    if (!canControlCardGame(maumau)) return;
     if (!maumau.stock.length) maumau.stock = shuffleCards(maumau.discard.splice(0, maumau.discard.length - 1));
     if (!maumau.stock.length) return;
     maumau.hands[maumau.turn].push(maumau.stock.pop());
-    maumau.turn = maumau.turn === 1 ? 2 : 1;
-    refreshAllUI(); renderMauMauBoard();
-    scheduleMauMauAI();
+    advanceCardGameTurn(maumau);
+    finishCardGameTurn('maumau');
 }
 
 function scheduleMauMauAI() {
-    if (maumau.winner || maumau.roles[maumau.turn] === 'human') return;
+    if (online.active || !maumau.started || maumau.winner || maumau.roles[maumau.turn] === 'human') return;
     const turn = maumau.turn;
     setTimeout(() => {
         if (maumau.winner || maumau.turn !== turn) return;
@@ -3587,14 +3775,15 @@ function scheduleMauMauAI() {
 }
 
 function drawRommeCard() {
-    if (romme.drawn || !romme.stock.length) return;
+    if (!canControlCardGame(romme) || romme.drawn || !romme.stock.length) return;
     romme.hands[romme.turn].push(romme.stock.pop());
     romme.drawn = true;
     refreshAllUI(); renderRommeBoard();
+    if (online.active) pushOnlineState();
 }
 
 function discardRommeCard(index) {
-    if (!romme.drawn || romme.winner) return;
+    if (!canControlCardGame(romme) || !romme.drawn) return;
     const card = romme.hands[romme.turn][index];
     if (!card) return;
     romme.hands[romme.turn].splice(index, 1);
@@ -3603,16 +3792,16 @@ function discardRommeCard(index) {
     if (!romme.hands[romme.turn].length) {
         romme.winner = romme.turn;
         refreshAllUI(); renderRommeBoard(); showVictoryModal(true);
+        if (online.active) pushOnlineState();
         return;
     }
-    romme.turn = romme.turn === 1 ? 2 : 1;
+    advanceCardGameTurn(romme);
     romme.drawn = false;
-    refreshAllUI(); renderRommeBoard();
-    scheduleRommeAI();
+    finishCardGameTurn('romme');
 }
 
 function scheduleRommeAI() {
-    if (romme.winner || romme.roles[romme.turn] === 'human') return;
+    if (online.active || !romme.started || romme.winner || romme.roles[romme.turn] === 'human') return;
     const turn = romme.turn;
     setTimeout(() => {
         if (romme.winner || romme.turn !== turn) return;
@@ -3621,6 +3810,26 @@ function scheduleRommeAI() {
             if (romme.turn === turn && romme.drawn) discardRommeCard(romme.hands[turn].length - 1);
         }, 350);
     }, 550);
+}
+
+function canControlCardGame(game) {
+    return game.started && !game.winner && (!online.active || game.turn === online.mySeat);
+}
+
+function advanceCardGameTurn(game) {
+    const index = game.playerIds.indexOf(game.turn);
+    if (index >= 0 && game.playerIds.length) {
+        game.turn = game.playerIds[(index + 1) % game.playerIds.length];
+    }
+}
+
+function finishCardGameTurn(gameType) {
+    refreshAllUI();
+    if (gameType === 'romme') renderRommeBoard();
+    else renderMauMauBoard();
+    if (online.active) pushOnlineState();
+    else if (gameType === 'romme') scheduleRommeAI();
+    else scheduleMauMauAI();
 }
 
 function getCardLayout(hand) {
@@ -3632,7 +3841,7 @@ function getCardLayout(hand) {
     const gap = Math.min(unit * 0.018, maxW / Math.max(10, hand.length));
     const w = Math.min(cardW, (maxW - gap * Math.max(0, hand.length - 1)) / Math.max(1, hand.length));
     const startX = (size - (w * hand.length + gap * Math.max(0, hand.length - 1))) / 2;
-    const y = hub.gameType === 'uno' ? height - cardH - unit * 0.2 : size * 0.66;
+    const y = hub.gameType === 'uno' ? height - cardH - unit * 0.2 : height - cardH - height * 0.12;
     return { cardW, cardH, w, gap, startX, y };
 }
 
@@ -3721,7 +3930,9 @@ canvas.addEventListener('pointerdown', (e) => {
     if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
         const state = hub.gameType === 'uno' ? uno : (hub.gameType === 'romme' ? romme : maumau);
         if (state.winner) return;
-        const hand = hub.gameType === 'uno' ? getUnoVisibleHand() : state.hands[state.turn];
+        const hand = hub.gameType === 'uno'
+            ? getUnoVisibleHand()
+            : state.hands[online.active ? online.mySeat : state.turn] || [];
         const layout = getCardLayout(hand);
         for (let i = hand.length - 1; i >= 0; i--) {
             const x = layout.startX + i * (layout.w + layout.gap);
@@ -3736,7 +3947,7 @@ canvas.addEventListener('pointerdown', (e) => {
         const stockX = metrics.size * 0.52;
         const stockY = hub.gameType === 'uno'
             ? (metrics.height || metrics.size) * 0.39
-            : metrics.size * 0.22;
+            : (metrics.height || metrics.size) * 0.24;
         if (px >= stockX && px <= stockX + layout.cardW && py >= stockY && py <= stockY + layout.cardH) {
             if (hub.gameType === 'uno') drawUnoCard();
             else if (hub.gameType === 'maumau') drawMauMauCard();
