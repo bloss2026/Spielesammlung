@@ -213,7 +213,7 @@
                             <div class="game-emoji-box">🌍</div>
                             <div style="min-width:0">
                                 <h2 class="game-card-title font-game">Stadt-Land-Fluss</h2>
-                                <div class="game-card-meta">2 Spieler • Buchstaben-Spiel</div>
+                                <div class="game-card-meta">2–6 Spieler • 6 Runden</div>
                                 <span class="game-card-recent hidden">Zuletzt gespielt</span>
                             </div>
                         </div>
@@ -243,18 +243,7 @@
                 </div>
 
                 <div class="madn-header-right">
-                    <div id="madn-camera-controls" class="madn-glass-panel madn-camera-controls" aria-label="Kamerasteuerung">
-                        <button id="btn-cam-angled" type="button" class="madn-camera-btn active" aria-pressed="true" onclick="setMadnCameraPreset('angled')">
-                            Schrägansicht
-                        </button>
-                        <button id="btn-cam-top" type="button" class="madn-camera-btn" aria-pressed="false" onclick="setMadnCameraPreset('top')">
-                            Draufsicht
-                        </button>
-                        <button id="btn-cam-auto" type="button" class="madn-camera-btn" aria-pressed="false" onclick="toggleMadnAutoRotate()">
-                            <span id="auto-rotate-dot" class="auto-rotate-dot"></span>
-                            Auto-Drehung
-                        </button>
-                    </div>
+                    <div id="madn-camera-controls" class="madn-glass-panel madn-camera-controls hidden" aria-label="Kamerasteuerung"></div>
                     <div id="board-view-controls" class="madn-glass-panel board-view-controls hidden" aria-label="Spielfeldansicht">
                         <button id="btn-board-3d" type="button" class="madn-camera-btn active" aria-pressed="true" onclick="toggleMadn3D()">
                             3D: Ein
@@ -281,6 +270,15 @@
                             <button id="uno-lobby-start" class="btn-primary-lg font-game hidden" onclick="startOnlineCardGame()">
                                 🃏 Partie starten
                             </button>
+                        </section>
+                        <section id="uno-handoff-panel" class="uno-handoff-panel hidden" role="dialog" aria-modal="true" aria-labelledby="uno-handoff-title">
+                            <div class="uno-handoff-content">
+                                <span class="modal-pill">UNO</span>
+                                <h2 id="uno-handoff-title">Geräteübergabe</h2>
+                                <p id="uno-handoff-player"></p>
+                                <p>Bitte gib das Gerät weiter. Die Karten bleiben verdeckt, bis der nächste Spieler bereit ist.</p>
+                                <button type="button" class="btn-primary-lg font-game" onclick="revealUnoHand()">Karten anzeigen</button>
+                            </div>
                         </section>
                         <div id="word-game-panel" class="word-game-panel hidden"></div>
                     </div>
@@ -408,6 +406,14 @@
                     <label id="uno-online-player-name-field" class="online-field hidden">
                         <span>Dein Name</span>
                         <input id="uno-online-player-name" type="text" maxlength="20" autocomplete="nickname" class="ui-input" aria-label="Dein Spielername">
+                    </label>
+                    <label id="slf-theme-field" class="online-field hidden">
+                        <span>Thema</span>
+                        <select id="slf-theme-select" class="ui-select" aria-label="Stadt-Land-Fluss-Thema">
+                            <option value="classic">🌍 Klassisch</option>
+                            <option value="hockey">🏒 Eishockey</option>
+                            <option value="music">🎵 Musik</option>
+                        </select>
                     </label>
                     <p id="online-setup-note" class="online-setup-note"></p>
 

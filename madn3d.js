@@ -4,7 +4,7 @@
     const GRID_SPACING = 0.78;
     const GRID_CENTER = 5;
 
-    function create(canvas, trackCoords, playerDefs) {
+    function create(canvas, trackCoords, playerDefs, muehleNodes, muehleEdges) {
         const THREE = global.THREE;
         if (!THREE) throw new Error('Three.js konnte nicht geladen werden.');
 
@@ -17,7 +17,7 @@
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
         const target = new THREE.Vector3(0, 0.15, 0);
-        const orbit = { azimuth: 0, polar: 0.79, distance: 18.5 };
+        const orbit = { azimuth: 0, polar: 0, distance: 16 };
         let autoRotate = false;
         const raycaster = new THREE.Raycaster();
         const pointer = new THREE.Vector2();
@@ -209,8 +209,148 @@
             return marker;
         });
 
+        const muehlePickables = [];
+        const damePickables = [];
+        const muehleGroup = new THREE.Group();
+        const dameGroup = new THREE.Group();
+        scene.add(muehleGroup, dameGroup);
+        muehleGroup.visible = false;
+        dameGroup.visible = false;
+
+        function addClassicBase(parent) {
+            addBox(parent, 0, -0.28, 0, 9.25, 0.56, 9.25, wood);
+            addBox(parent, 0, 0.015, 0, 8.72, 0.06, 8.72, woodTop);
+            addBox(parent, 0, 0.06, -4.43, 9.3, 0.13, 0.18, railWood);
+            addBox(parent, 0, 0.06, 4.43, 9.3, 0.13, 0.18, railWood);
+            addBox(parent, -4.43, 0.06, 0, 0.18, 0.13, 9.3, railWood);
+            addBox(parent, 4.43, 0.06, 0, 0.18, 0.13, 9.3, railWood);
+        }
+
+        addClassicBase(muehleGroup);
+        addClassicBase(dameGroup);
+
+        const muehleNodeMeshes = new Map();
+        const muehlePieceGroups = new Map();
+        const muehleNodeGeometry = cylinderGeometry(0.31, 0.31, 0.1);
+        const muehleLight = makeMaterial('#f8fafc', { roughness: 0.3, metalness: 0.12 });
+        const muehleDark = makeMaterial('#1e293b', { roughness: 0.3, metalness: 0.16 });
+        const muehleDarkLight = makeMaterial('#475569', { roughness: 0.32, metalness: 0.12 });
+        if (muehleNodes && muehleEdges) {
+            muehleEdges.forEach(([a, b]) => {
+                const pa = muehleNodes[a];
+                const pb = muehleNodes[b];
+                const x1 = (pa.gx - 3) * 1.25;
+                const z1 = (pa.gy - 3) * 1.25;
+                const x2 = (pb.gx - 3) * 1.25;
+                const z2 = (pb.gy - 3) * 1.25;
+                addBox(
+                    muehleGroup,
+                    (x1 + x2) / 2,
+                    0.075,
+                    (z1 + z2) / 2,
+                    Math.max(0.07, Math.abs(x2 - x1)),
+                    0.055,
+                    Math.max(0.07, Math.abs(z2 - z1)),
+                    railWood
+                );
+            });
+            muehleNodes.forEach(node => {
+                const marker = new THREE.Mesh(muehleNodeGeometry, trackMaterial);
+                marker.position.set((node.gx - 3) * 1.25, 0.12, (node.gy - 3) * 1.25);
+                marker.userData.pick = { type: 'muehle-node', nodeId: node.id };
+                marker.castShadow = true;
+                marker.receiveShadow = true;
+                muehleGroup.add(marker);
+                muehleNodeMeshes.set(node.id, marker);
+                muehlePickables.push(marker);
+
+                const piece = new THREE.Group();
+                piece.userData.pick = { type: 'muehle-node', nodeId: node.id };
+                const base = new THREE.Mesh(cylinderGeometry(0.29, 0.29, 0.14, 32), muehleLight);
+                base.position.y = 0.22;
+                const top = new THREE.Mesh(cylinderGeometry(0.23, 0.23, 0.06, 32), muehleLight);
+                top.position.y = 0.32;
+                const rim = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.025, 8, 32), muehleDark);
+                rim.rotation.x = Math.PI / 2;
+                rim.position.y = 0.295;
+                [base, top, rim].forEach(mesh => {
+                    mesh.castShadow = true;
+                    mesh.receiveShadow = true;
+                    piece.add(mesh);
+                });
+                piece.position.set((node.gx - 3) * 1.25, 0, (node.gy - 3) * 1.25);
+                piece.visible = false;
+                muehleGroup.add(piece);
+                muehlePieceGroups.set(node.id, piece);
+                muehlePickables.push(piece);
+            });
+        }
+
+        const dameSquares = [];
+        const damePieces = [];
+        const dameTileMaterials = [
+            makeMaterial('#e6c79e'),
+            makeMaterial('#5c3718')
+        ];
+        const damePieceMaterials = [
+            null,
+            { pawn: muehleLight, pawnLight: muehleLight },
+            { pawn: muehleDark, pawnLight: muehleDarkLight }
+        ];
+        const damePieceGeometry = {
+            base: cylinderGeometry(0.39, 0.39, 0.16, 32),
+            top: cylinderGeometry(0.33, 0.33, 0.1, 32),
+            king: cylinderGeometry(0.29, 0.29, 0.1, 32),
+            crown: new THREE.TorusGeometry(0.17, 0.035, 8, 24)
+        };
+        for (let row = 0; row < 8; row++) {
+            for (let col = 0; col < 8; col++) {
+                const x = (col - 3.5) * 1.0;
+                const z = (row - 3.5) * 1.0;
+                const pick = { type: 'dame-square', row, col };
+                const tile = addBox(
+                    dameGroup,
+                    x,
+                    0.09,
+                    z,
+                    1,
+                    0.08,
+                    1,
+                    dameTileMaterials[(row + col) % 2]
+                );
+                tile.userData.pick = pick;
+                dameSquares.push({ tile, pick });
+                damePickables.push(tile);
+
+                const piece = new THREE.Group();
+                piece.userData.pick = pick;
+                const base = new THREE.Mesh(damePieceGeometry.base, muehleDark);
+                base.position.y = 0.2;
+                const top = new THREE.Mesh(damePieceGeometry.top, muehleDark);
+                top.position.y = 0.32;
+                const king = new THREE.Mesh(damePieceGeometry.king, muehleDark);
+                king.position.y = 0.43;
+                const crown = new THREE.Mesh(damePieceGeometry.crown, makeMaterial('#fde68a', { metalness: 0.3 }));
+                crown.rotation.x = Math.PI / 2;
+                crown.position.y = 0.51;
+                [base, top, king, crown].forEach(mesh => {
+                    mesh.castShadow = true;
+                    mesh.receiveShadow = true;
+                    piece.add(mesh);
+                });
+                king.visible = false;
+                crown.visible = false;
+                piece.position.set(x, 0, z);
+                piece.visible = false;
+                dameGroup.add(piece);
+                damePieces.push(piece);
+                damePickables.push(piece);
+            }
+        }
+
         function updateCamera() {
             const sinPolar = Math.sin(orbit.polar);
+            camera.up.set(0, orbit.polar === 0 ? 0 : 1, orbit.polar === 0 ? -1 : 0);
             camera.position.set(
                 orbit.distance * sinPolar * Math.sin(orbit.azimuth),
                 orbit.distance * Math.cos(orbit.polar),
@@ -219,10 +359,21 @@
             camera.lookAt(target);
         }
 
-        function setCameraPreset() {
+        let currentMode = 'madn';
+        function setBoardMode(mode) {
+            currentMode = mode;
+            board.visible = mode === 'madn';
+            muehleGroup.visible = mode === 'muehle';
+            dameGroup.visible = mode === 'dame';
+            targetGroup.visible = mode === 'madn';
+            pieceGroups.forEach(group => { group.visible = mode === 'madn' && group.visible; });
+        }
+
+        function setCameraPreset(preset) {
+            if (preset !== 'top') return;
             orbit.azimuth = 0;
-            orbit.polar = 0.79;
-            orbit.distance = 18.5;
+            orbit.polar = 0;
+            orbit.distance = 16;
             updateCamera();
             renderer.render(scene, camera);
         }
@@ -239,6 +390,7 @@
         updateCamera();
 
         function render(state) {
+            setBoardMode('madn');
             const pieces = state && state.pieces ? state.pieces : [];
             pieceGroups.forEach(group => {
                 group.visible = false;
@@ -287,6 +439,50 @@
             return targetObjects;
         }
 
+        function renderMuehle(state) {
+            setBoardMode('muehle');
+            muehleNodeMeshes.forEach((marker, nodeId) => {
+                marker.material = state.interactiveNodes.includes(nodeId) ? moveMaterial : trackMaterial;
+            });
+            muehlePieceGroups.forEach((piece, nodeId) => {
+                const owner = state.board[nodeId];
+                piece.visible = owner !== 0;
+                if (owner) {
+                    const material = owner === 1 ? muehleLight : muehleDark;
+                    piece.children.forEach(mesh => { mesh.material = material; });
+                }
+            });
+            renderer.render(scene, camera);
+        }
+
+        function renderDame(state) {
+            setBoardMode('dame');
+            const highlighted = new Map(state.highlighted.map(move => [
+                `${move.row}:${move.col}`,
+                move.captured ? captureMaterial : moveMaterial
+            ]));
+            dameSquares.forEach(({ tile, pick }) => {
+                tile.material = highlighted.get(`${pick.row}:${pick.col}`) ||
+                    dameTileMaterials[(pick.row + pick.col) % 2];
+            });
+            damePieces.forEach((piece, index) => {
+                const row = Math.floor(index / 8);
+                const col = index % 8;
+                const value = state.board[row][col];
+                piece.visible = value !== 0;
+                if (!value) return;
+                const owner = value === 1 || value === 3 ? 1 : 2;
+                const materials = damePieceMaterials[owner];
+                piece.children[0].material = materials.pawn;
+                piece.children[1].material = materials.pawnLight;
+                piece.children[2].material = materials.pawn;
+                piece.children[2].visible = value === 3 || value === 4;
+                piece.children[3].visible = value === 3 || value === 4;
+                piece.userData.pick = { type: 'dame-square', row, col };
+            });
+            renderer.render(scene, camera);
+        }
+
         let currentTargets = [];
         const originalRender = render;
         function renderBoard(state) {
@@ -307,7 +503,15 @@
             pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
             pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
             raycaster.setFromCamera(pointer, camera);
-            const hits = raycaster.intersectObjects(selectableGroups.concat(currentTargets), true);
+            const modePickables = currentMode === 'muehle'
+                ? muehlePickables
+                : currentMode === 'dame'
+                    ? damePickables
+                    : [];
+            const hits = raycaster.intersectObjects(
+                selectableGroups.concat(currentTargets, modePickables),
+                true
+            );
             for (const hit of hits) {
                 let object = hit.object;
                 while (object && !object.userData.pick) object = object.parent;
@@ -324,6 +528,8 @@
 
         return {
             render: renderBoard,
+            renderMuehle,
+            renderDame,
             resize,
             setCameraPreset,
             toggleAutoRotate

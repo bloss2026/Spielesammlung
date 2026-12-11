@@ -142,6 +142,7 @@
         uno.winner = null;
         uno.started = true;
         uno.hostSeat = null;
+        uno.handRevealed = false;
         document.getElementById('uno-color-picker').classList.add('hidden');
     }
 
@@ -192,8 +193,25 @@
         return !online.active || uno.turn === online.mySeat;
     }
 
+    function isUnoHandoffPending() {
+        const humanCount = uno.playerIds.filter(id => uno.roles[id] === 'human').length;
+        return !online.active
+            && uno.started
+            && !uno.winner
+            && humanCount > 1
+            && uno.roles[uno.turn] === 'human'
+            && !uno.handRevealed;
+    }
+
+    function revealUnoHand() {
+        if (!isUnoHandoffPending()) return;
+        uno.handRevealed = true;
+        renderUnoBoard();
+    }
+
     function getUnoVisibleHand() {
         const seat = online.active ? online.mySeat : uno.turn;
+        if (!online.active && (uno.roles[seat] !== 'human' || isUnoHandoffPending())) return [];
         return uno.hands[seat] || [];
     }
 
@@ -202,22 +220,34 @@
         if (!panel) return;
         const gameType = hub.gameType;
         const isCardGame = gameType === 'romme' || gameType === 'maumau';
-        const game = gameType === 'uno' ? uno : isCardGame ? (gameType === 'romme' ? romme : maumau) : null;
+        const game = gameType === 'uno'
+            ? uno
+            : isCardGame
+                ? (gameType === 'romme' ? romme : maumau)
+                : gameType === 'slf' ? slf : null;
         const showLobby = online.active && game && !game.started;
         panel.classList.toggle('hidden', !showLobby);
         if (!showLobby) return;
 
-        panel.querySelector('h2').textContent = `${gameType === 'uno' ? 'UNO' : gameType === 'romme' ? 'Rommé' : 'Mau-Mau'}-Warteraum`;
+        const gameName = gameType === 'uno' ? 'UNO' : gameType === 'romme' ? 'Rommé' : gameType === 'maumau' ? 'Mau-Mau' : 'Stadt-Land-Fluss';
+        const maxPlayers = gameType === 'slf' ? 6 : 4;
+        panel.querySelector('h2').textContent = `${gameName}-Warteraum`;
         const seats = document.getElementById('uno-lobby-seats');
         const hint = document.getElementById('uno-lobby-hint');
         const start = document.getElementById('uno-lobby-start');
-        seats.textContent = `Beigetreten: ${game.playerIds.map(id => `${game.playerNames[id]} (Platz ${id})`).join(' · ')} · ${game.playerIds.length}/4`;
-        start.textContent = gameType === 'uno' ? '🃏 Partie starten' : gameType === 'romme' ? '🂡 Partie starten' : '🎴 Partie starten';
+        seats.textContent = `Beigetreten: ${game.playerIds.map(id => `${normalizeUnoPlayerName(game.playerNames[id], id)} (Platz ${id})`).join(' · ')} · ${game.playerIds.length}/${maxPlayers}`;
+        start.textContent = gameType === 'uno' ? '🃏 Partie starten' : gameType === 'romme' ? '🂡 Partie starten' : gameType === 'maumau' ? '🎴 Partie starten' : '🌍 Spiel mit 6 Runden starten';
         const isHost = online.mySeat === game.hostSeat;
+        const themeHint = gameType === 'slf'
+            ? ` Thema: ${SLF_CATEGORY_PACKS[game.theme || 'classic']?.label || gameName}.`
+            : '';
         start.classList.toggle('hidden', !isHost);
-        start.disabled = game.playerIds.length < 2;
+        start.disabled = game.playerIds.length < 2 || game.playerIds.length > maxPlayers
+            || (gameType === 'slf' && slf.startPending);
         hint.textContent = isHost
-            ? (game.playerIds.length < 2 ? 'Warte auf mindestens einen Mitspieler.' : 'Du kannst die Partie starten.')
+            ? (game.playerIds.length < 2
+                ? `Warte auf mindestens einen Mitspieler.${themeHint}`
+                : `Du kannst die Partie starten.${themeHint}`)
             : 'Warte, bis der Gastgeber die Partie startet.';
     }
 
@@ -226,7 +256,9 @@
         const height = metrics.height || size;
         const unit = Math.min(size, height);
         const viewSeat = online.active ? online.mySeat : uno.turn;
+        const handoffPending = isUnoHandoffPending();
         const hand = getUnoVisibleHand();
+        const handCount = (uno.hands[viewSeat] || []).length;
         const color = {
             Rot: '#e52521',
             Blau: '#1976d2',
@@ -246,6 +278,13 @@
         ctx.strokeStyle = 'rgba(255, 232, 175, 0.2)';
         ctx.lineWidth = Math.max(1, unit * 0.006);
         ctx.stroke();
+
+        const handoffPanel = document.getElementById('uno-handoff-panel');
+        handoffPanel.classList.toggle('hidden', !handoffPending);
+        if (handoffPending) {
+            document.getElementById('uno-handoff-player').textContent =
+                `${normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn)} ist am Zug`;
+        }
 
         if (!uno.started) {
             syncUnoLobbyPanel();
@@ -325,11 +364,15 @@
         ctx.font = `800 ${Math.max(8, unit * 0.022)}px system-ui`;
         const handLabel = online.active
             ? `DEINE HAND · ${uno.turn === online.mySeat ? 'AM ZUG' : `${normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn)} ZIEHT`}`
-            : `${normalizeUnoPlayerName(uno.playerNames[viewSeat], viewSeat)} · ${uno.roles[uno.turn] === 'human' ? 'AM ZUG' : 'DENKT NACH'}`;
+            : uno.roles[uno.turn] !== 'human'
+                ? `${normalizeUnoPlayerName(uno.playerNames[viewSeat], viewSeat)} · KI AM ZUG · HAND VERDECKT`
+                : handoffPending
+                    ? `${normalizeUnoPlayerName(uno.playerNames[viewSeat], viewSeat)} · KARTEN VERDECKT`
+                    : `${normalizeUnoPlayerName(uno.playerNames[viewSeat], viewSeat)} · AM ZUG`;
         ctx.fillText(handLabel, size * 0.055, layout.y - unit * 0.045);
         ctx.textAlign = 'right';
         ctx.fillStyle = 'rgba(255, 240, 189, 0.8)';
-        ctx.fillText(`${hand.length} KARTEN`, size * 0.945, layout.y - unit * 0.045);
+        ctx.fillText(`${handCount} KARTEN`, size * 0.945, layout.y - unit * 0.045);
 
         hand.forEach((card, index) => {
             const x = layout.startX + index * (layout.w + layout.gap);
@@ -1030,6 +1073,25 @@ function buildStatePayload() {
             ...(hub.gameType === 'romme' ? { drawn: game.drawn } : {})
         };
     }
+    if (hub.gameType === 'slf') {
+        return {
+            gameType: 'slf',
+            playerIds: slf.playerIds,
+            playerNames: slf.playerNames,
+            hostSeat: slf.hostSeat,
+            started: slf.started,
+            theme: slf.theme,
+            categories: slf.categories,
+            phase: slf.phase,
+            round: slf.round,
+            roundStartedAt: slf.roundStartedAt,
+            letter: slf.letter,
+            submittedPlayers: slf.submittedPlayers,
+            answersByPlayer: slf.answersByPlayer,
+            scoresByPlayer: slf.scoresByPlayer,
+            roundScoresByPlayer: slf.roundScoresByPlayer
+        };
+    }
     if (hub.gameType === 'madn') {
         return {
             gameType: 'madn',
@@ -1046,6 +1108,7 @@ function buildStatePayload() {
         return {
             gameType: 'muehle',
             board: muehle.board,
+            playerNames: muehle.playerNames,
             turn: muehle.turn,
             phase: muehle.phase,
             stage: muehle.stage,
@@ -1060,6 +1123,7 @@ function buildStatePayload() {
     return {
         gameType: 'dame',
         board: dame.board,
+        playerNames: dame.playerNames,
         turn: dame.turn,
         phase: dame.phase,
         roles: dame.roles,
@@ -1085,6 +1149,8 @@ function applyRemotePayload(payload) {
         applyDameRemote(payload);
     } else if (payload.gameType === 'romme' || payload.gameType === 'maumau') {
         applyRemoteCardGame(payload);
+    } else if (payload.gameType === 'slf') {
+        applySlfRemote(payload);
     }
 }
 
@@ -1131,6 +1197,98 @@ function applyRemoteCardGame(payload) {
     if (payload.gameType === 'romme') renderRommeBoard();
     else renderMauMauBoard();
     if (game.winner) showVictoryModal(false);
+}
+
+function applySlfRemote(payload) {
+    const playerIds = Array.isArray(payload.playerIds) ? payload.playerIds : [];
+    const playerNames = payload.playerNames && typeof payload.playerNames === 'object'
+        ? payload.playerNames
+        : {};
+    const submittedPlayers = Array.isArray(payload.submittedPlayers) ? payload.submittedPlayers : [];
+    const answersByPlayer = payload.answersByPlayer && typeof payload.answersByPlayer === 'object'
+        ? payload.answersByPlayer
+        : {};
+    const validTheme = Object.prototype.hasOwnProperty.call(SLF_CATEGORY_PACKS, payload.theme);
+    const expectedCategories = validTheme ? SLF_CATEGORY_PACKS[payload.theme].categories : [];
+    const validSeats = playerIds.length >= 1
+        && playerIds.length <= 6
+        && playerIds.every(id => Number.isInteger(id) && id >= 1 && id <= 6)
+        && new Set(playerIds).size === playerIds.length;
+    const validPhase = payload.started === false
+        ? payload.phase === 'lobby' && payload.round === 0
+        : payload.started === true
+            && playerIds.length >= 2
+            && ['writing', 'results', 'finished'].includes(payload.phase)
+            && Number.isInteger(payload.round) && payload.round >= 1 && payload.round <= SLF_TOTAL_ROUNDS
+            && Number.isFinite(Number(payload.roundStartedAt))
+            && SLF_LETTERS.includes(payload.letter)
+            && (payload.phase === 'writing' || submittedPlayers.length === playerIds.length);
+    const scoresByPlayer = payload.scoresByPlayer && typeof payload.scoresByPlayer === 'object'
+        && !Array.isArray(payload.scoresByPlayer) ? payload.scoresByPlayer : {};
+    const roundScoresByPlayer = payload.roundScoresByPlayer && typeof payload.roundScoresByPlayer === 'object'
+        && !Array.isArray(payload.roundScoresByPlayer) ? payload.roundScoresByPlayer : {};
+    const validScoreMap = scoreMap => Object.entries(scoreMap).every(([seat, score]) =>
+        playerIds.includes(Number(seat)) && Number.isInteger(score) && score >= 0
+    );
+    const validAnswers = Object.entries(answersByPlayer).every(([seat, answers]) =>
+        playerIds.includes(Number(seat))
+        && answers && typeof answers === 'object' && !Array.isArray(answers)
+        && Object.entries(answers).every(([category, answer]) =>
+            expectedCategories.includes(category) && typeof answer === 'string' && answer.length <= 40
+        )
+    );
+    if (!validSeats
+        || !validTheme
+        || !Array.isArray(payload.categories)
+        || payload.categories.length !== expectedCategories.length
+        || payload.categories.some((category, index) => category !== expectedCategories[index])
+        || !playerIds.includes(payload.hostSeat)
+        || playerIds.some(id => typeof playerNames[id] !== 'string')
+        || !validPhase
+        || !submittedPlayers.every(id => playerIds.includes(id))
+        || new Set(submittedPlayers).size !== submittedPlayers.length
+        || !validScoreMap(scoresByPlayer)
+        || !validScoreMap(roundScoresByPlayer)
+        || !validAnswers
+        || !answersByPlayer || typeof answersByPlayer !== 'object' || Array.isArray(answersByPlayer)) {
+        showOnlineError('Der Stadt-Land-Fluss-Raum enthält einen ungültigen Spielzustand.');
+        return;
+    }
+
+    const previousRound = slf.round;
+    slf.playerIds = playerIds;
+    slf.playerNames = Object.fromEntries(playerIds.map(id => [
+        id,
+        normalizeUnoPlayerName(playerNames[id], id)
+    ]));
+    slf.hostSeat = payload.hostSeat;
+    slf.started = payload.started;
+    slf.theme = payload.theme;
+    slf.categories = expectedCategories;
+    slf.phase = payload.phase;
+    slf.round = payload.round;
+    slf.roundStartedAt = payload.roundStartedAt;
+    slf.letter = payload.letter || 'A';
+    slf.submittedPlayers = submittedPlayers;
+    slf.answersByPlayer = answersByPlayer;
+    slf.scoresByPlayer = Object.fromEntries(playerIds.map(id => [id, scoresByPlayer[id] || 0]));
+    slf.roundScoresByPlayer = Object.fromEntries(playerIds.map(id => [id, roundScoresByPlayer[id] || 0]));
+    slf.running = payload.started && payload.phase === 'writing';
+    slf.seconds = slf.running
+        ? Math.max(0, Math.ceil((Number(payload.roundStartedAt) + 60000 - Date.now()) / 1000))
+        : 0;
+    if (previousRound !== slf.round) slf.draftAnswers = {};
+
+    const submittedByMe = slf.submittedPlayers.includes(online.mySeat);
+    const renderKey = `${slf.started}:${slf.phase}:${slf.round}:${submittedByMe}:${slf.submittedPlayers.length}`;
+    if (slf.renderKey !== renderKey) {
+        slf.renderKey = renderKey;
+        renderSlfPanel();
+    } else if (!slf.started) {
+        syncUnoLobbyPanel();
+    }
+    syncSlfTimer();
+    refreshAllUI();
 }
 
 function applyUnoRemote(payload) {
@@ -1279,6 +1437,7 @@ async function createOnlineRoom() {
     if (gType === 'uno') renderUnoBoard();
     else if (gType === 'romme') renderRommeBoard();
     else if (gType === 'maumau') renderMauMauBoard();
+    else if (gType === 'slf') renderSlfPanel();
 }
 
 async function joinOnlineRoom() {
@@ -1334,6 +1493,34 @@ async function joinOnlineRoom() {
         online.mySeat = mySeat;
         lastOnlineVersion = joined.version;
         applyRemotePayload(joined.state);
+    } else if (data.state.gameType === 'slf') {
+        const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
+        if (occupiedSeats.includes(mySeat)) {
+            const freeSeat = [1, 2, 3, 4, 5, 6].find(seat => !occupiedSeats.includes(seat));
+            if (!freeSeat) {
+                msg.textContent = 'Alle sechs Plätze sind bereits belegt.';
+                return;
+            }
+            mySeat = freeSeat;
+            document.getElementById('online-seat-select').value = String(freeSeat);
+            if (playerNameInput.dataset.customized !== 'true') {
+                playerNameInput.value = `Spieler ${freeSeat}`;
+            }
+        }
+        const { data: joined, error: joinError } = await sbClient.rpc('join_slf_game', {
+            p_room_code: roomCode,
+            p_seat: mySeat,
+            p_name: normalizeUnoPlayerName(playerNameInput.value, mySeat)
+        });
+        if (joinError || !joined || !joined.state) {
+            msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der Platz konnte nicht reserviert werden.';
+            return;
+        }
+        online.active = true;
+        online.roomCode = roomCode;
+        online.mySeat = mySeat;
+        lastOnlineVersion = joined.version;
+        applyRemotePayload(joined.state);
     } else if (['romme', 'maumau'].includes(data.state.gameType)) {
         const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
         if (occupiedSeats.includes(mySeat)) {
@@ -1371,6 +1558,12 @@ async function joinOnlineRoom() {
     }
     if (data.state.gameType === 'madn') {
         ensureMadnSeatJoined(mySeat, normalizeUnoPlayerName(playerNameInput.value, mySeat));
+        await pushOnlineState();
+    } else if (data.state.gameType === 'muehle') {
+        muehle.playerNames[mySeat] = normalizeUnoPlayerName(playerNameInput.value, mySeat);
+        await pushOnlineState();
+    } else if (data.state.gameType === 'dame') {
+        dame.playerNames[mySeat] = normalizeUnoPlayerName(playerNameInput.value, mySeat);
         await pushOnlineState();
     }
     startOnlineSync();
@@ -1475,8 +1668,10 @@ const GAME_INFO = {
         icon: '🌍',
         rules: [
             '<p><strong>Buchstabe:</strong> Für jede Runde wird zufällig ein Startbuchstabe gewählt.</p>',
-            '<p><strong>Kategorien:</strong> Trage Begriffe ein und stoppe die Runde, wenn beide Spieler fertig sind.</p>',
-            '<p><strong>Punkte:</strong> Ein einzigartiger Begriff bringt einen Punkt.</p>'
+            '<p><strong>Online:</strong> 2 bis 6 Spieler treten mit einem Raum-Code bei und geben ihre Antworten gleichzeitig auf eigenen Geräten ein.</p>',
+            '<p><strong>Spielende:</strong> Nach 6 Runden werden alle Punkte addiert und Gewinner sowie Rangfolge angezeigt.</p>',
+            '<p><strong>Themen:</strong> Wähle zwischen klassischen Kategorien, Eishockey oder Musik.</p>',
+            '<p><strong>Punkte:</strong> Ein gültiger Begriff bringt einen Punkt. Haben mehrere Spieler denselben Begriff, gibt es dafür keine Punkte.</p>'
         ]
     }
 };
@@ -1634,7 +1829,8 @@ const uno = {
     roles: { 1: 'human', 2: 'ai_easy' },
     winner: null,
     started: true,
-    hostSeat: null
+    hostSeat: null,
+    handRevealed: false
 };
 
 const romme = {
@@ -1664,14 +1860,47 @@ const maumau = {
     winner: null
 };
 
+const SLF_CATEGORY_PACKS = {
+    classic: {
+        label: 'Klassisch',
+        categories: ['Stadt', 'Land', 'Fluss', 'Name', 'Tier', 'Beruf']
+    },
+    hockey: {
+        label: 'Eishockey',
+        categories: ['Eishockeyverein', 'Eishockeyspieler', 'Eishockeyteam', 'Liga', 'Ausrüstung', 'Fachbegriff']
+    },
+    music: {
+        label: 'Musik',
+        categories: ['Band oder Musiker', 'Song', 'Album', 'Instrument', 'Musikgenre', 'Festival']
+    }
+};
+
+const SLF_LETTERS = 'ABCDEFGHIKLMNOPRSTUVW';
+const SLF_TOTAL_ROUNDS = 6;
 const slf = {
-    round: 1,
+    playerIds: [],
+    playerNames: {},
+    hostSeat: null,
+    started: false,
+    theme: 'classic',
+    phase: 'lobby',
+    round: 0,
+    roundStartedAt: null,
     letter: 'A',
     seconds: 60,
     running: false,
     timerId: null,
-    categories: ['Stadt', 'Land', 'Fluss', 'Name', 'Tier', 'Beruf'],
-    answers: {}
+    timerRoundKey: null,
+    submittedPlayers: [],
+    answersByPlayer: {},
+    scoresByPlayer: {},
+    roundScoresByPlayer: {},
+    draftAnswers: {},
+    submissionPending: false,
+    expiryPending: false,
+    startPending: false,
+    renderKey: null,
+    categories: SLF_CATEGORY_PACKS.classic.categories
 };
 
 function goHome() {
@@ -1681,6 +1910,13 @@ function goHome() {
     }
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = null;
+    if (slf.timerId) clearInterval(slf.timerId);
+    slf.timerId = null;
+    slf.timerRoundKey = null;
+    slf.running = false;
+    slf.draftAnswers = {};
+    slf.renderKey = null;
+    slf.startPending = false;
     online.active = false;
     online.roomCode = null;
     lastOnlineVersion = 0;
@@ -1708,26 +1944,37 @@ function enterGameView() {
     hub.view = 'GAME';
     const info = GAME_INFO[hub.gameType];
     const isMadn = hub.gameType === 'madn';
+    const is3dGame = ['madn', 'muehle', 'dame'].includes(hub.gameType);
+    const isClassic3dGame = ['muehle', 'dame'].includes(hub.gameType);
     const gameView = document.getElementById('game-view');
     recordRecentlyPlayed(hub.gameType);
     document.getElementById('home-view').classList.add('hidden');
     gameView.classList.remove('hidden');
     gameView.classList.toggle('uno-game', hub.gameType === 'uno');
     gameView.classList.toggle('card-game', ['romme', 'maumau'].includes(hub.gameType));
+    gameView.classList.toggle('slf-game', hub.gameType === 'slf');
     gameView.classList.toggle('madn-game', isMadn);
-    gameView.classList.toggle('madn-3d', isMadn);
-    document.getElementById('madn-immersive-header').classList.toggle('hidden', !isMadn);
+    gameView.classList.toggle('madn-3d', is3dGame);
+    document.getElementById('madn-immersive-header').classList.add('hidden');
     document.getElementById('board-view-controls').classList.add('hidden');
     document.getElementById('madn-camera-controls').classList.add('hidden');
     document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn);
+    document.getElementById('madn-minimal-home').textContent = isMadn ? '← Spiele' : '← Zurück';
     document.getElementById('btn-board-3d').setAttribute('aria-pressed', String(isMadn));
     document.getElementById('btn-board-3d').textContent = isMadn ? '3D: Ein' : '3D: Aus';
     document.getElementById('btn-board-3d').disabled = false;
     document.getElementById('btn-board-3d').title = '3D-Ansicht umschalten';
 
-    if (isMadn && !madn3dRenderer) {
+    if (is3dGame && !madn3dRenderer) {
         try {
-            madn3dRenderer = window.Madn3D.create(madn3dCanvas, TRACK_COORDS, MADN_DEFS);
+            madn3dRenderer = window.Madn3D.create(
+                madn3dCanvas,
+                TRACK_COORDS,
+                MADN_DEFS,
+                MUEHLE_NODES,
+                MUEHLE_EDGES
+            );
+            madn3dRenderer.setCameraPreset('top');
         } catch (error) {
             console.error('Echtes 3D konnte nicht initialisiert werden:', error);
             gameView.classList.remove('madn-3d');
@@ -1739,7 +1986,7 @@ function enterGameView() {
             document.getElementById('madn-hint').textContent = '3D benötigt WebGL. Das Spiel läuft in der 2D-Ansicht weiter.';
         }
     }
-    document.getElementById('madn-camera-controls').classList.toggle('hidden', !isMadn || !madn3dRenderer);
+    document.getElementById('madn-camera-controls').classList.add('hidden');
 
     document.getElementById('btn-home').classList.remove('hidden');
     document.getElementById('btn-toggle-log').classList.remove('hidden');
@@ -1748,7 +1995,9 @@ function enterGameView() {
     document.getElementById('header-icon').textContent = info.icon;
     document.getElementById('header-title').textContent = info.title;
     document.getElementById('word-game-panel').classList.toggle('hidden', hub.gameType !== 'slf');
-    const show3D = isMadn && gameView.classList.contains('madn-3d') && !!madn3dRenderer;
+    const show3D = is3dGame && gameView.classList.contains('madn-3d') && !!madn3dRenderer;
+    gameView.classList.toggle('immersive-3d-game', show3D && isClassic3dGame);
+    document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn && !show3D);
     document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf' || show3D);
     madn3dCanvas.classList.toggle('hidden', !show3D);
     updateBoardDimensions();
@@ -1766,7 +2015,7 @@ function toggleMadn3D() {
     button.textContent = enabled ? '3D: Ein' : '3D: Aus';
     document.getElementById('gameCanvas').classList.toggle('hidden', enabled);
     madn3dCanvas.classList.toggle('hidden', !enabled);
-    document.getElementById('madn-camera-controls').classList.toggle('hidden', !enabled);
+    document.getElementById('madn-camera-controls').classList.add('hidden');
     updateBoardDimensions();
 }
 
@@ -1804,36 +2053,8 @@ document.addEventListener('fullscreenchange', () => {
     requestAnimationFrame(updateBoardDimensions);
 });
 
-function setMadnCameraPreset(preset) {
-    if (!madn3dRenderer) return;
-    madn3dRenderer.setCameraPreset(preset);
-    const isTop = preset === 'top';
-    document.getElementById('btn-cam-angled').classList.toggle('active', !isTop);
-    document.getElementById('btn-cam-angled').setAttribute('aria-pressed', String(!isTop));
-    document.getElementById('btn-cam-top').classList.toggle('active', isTop);
-    document.getElementById('btn-cam-top').setAttribute('aria-pressed', String(isTop));
-    setMadnAutoRotateUI(false);
-}
 
-function setMadnAutoRotateUI(enabled) {
-    const button = document.getElementById('btn-cam-auto');
-    const dot = document.getElementById('auto-rotate-dot');
-    button.classList.toggle('active', enabled);
-    button.setAttribute('aria-pressed', String(enabled));
-    dot.classList.toggle('is-rotating', enabled);
-}
-
-function toggleMadnAutoRotate() {
-    if (!madn3dRenderer) return;
-    const enabled = madn3dRenderer.toggleAutoRotate();
-    setMadnAutoRotateUI(enabled);
-    document.getElementById('btn-cam-angled').classList.remove('active');
-    document.getElementById('btn-cam-angled').setAttribute('aria-pressed', 'false');
-    document.getElementById('btn-cam-top').classList.remove('active');
-    document.getElementById('btn-cam-top').setAttribute('aria-pressed', 'false');
-}
-
-function toggleMadnNameField(playerId, role) {
+function toggleLocalNameField(playerId, role) {
     const nameInput = document.getElementById(`slot-name-${playerId}`);
     if (nameInput) nameInput.hidden = role !== 'human';
 }
@@ -1841,11 +2062,17 @@ function toggleMadnNameField(playerId, role) {
 function openGameSetup(gameType, tab = 'local') {
     hub.setupGameType = gameType;
     const info = GAME_INFO[gameType];
-    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau'].includes(gameType);
+    const onlineOnly = gameType === 'slf';
+    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf'].includes(gameType);
+    document.getElementById('tab-btn-local').classList.toggle('hidden', onlineOnly);
     document.getElementById('tab-btn-online').classList.toggle('hidden', !onlineSupported);
-    if (!onlineSupported) tab = 'local';
+    if (onlineOnly) tab = 'online';
+    else if (!onlineSupported) tab = 'local';
     document.getElementById('setup-game-pill').textContent = info.title;
     document.getElementById('setup-game-title').textContent = `${info.icon} ${info.title}`;
+    document.querySelector('.modal-header-center .modal-sub').textContent = onlineOnly
+        ? 'Stadt-Land-Fluss wird online mit 2 bis 6 Spielern und 6 Runden gespielt. Erstelle einen Raum oder tritt bei.'
+        : 'Wähle Lokal/KI oder erstelle bzw. betrete einen Supabase-Raum.';
     document.getElementById('setup-error').classList.add('hidden');
     document.getElementById('online-status-msg').textContent = '';
     document.getElementById('online-setup-note').textContent = ['romme', 'maumau'].includes(gameType)
@@ -1853,6 +2080,8 @@ function openGameSetup(gameType, tab = 'local') {
         : gameType === 'uno'
             ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
                 + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
+            : gameType === 'slf'
+                ? 'Für bestehende Supabase-Installationen: Führe zuerst SlfOnlineMigration.sql und danach SlfSixPlayerRoundsMigration.sql aus.'
             : '';
 
     document.getElementById('madn-rules-box').classList.toggle('hidden', gameType !== 'madn');
@@ -1862,6 +2091,7 @@ function openGameSetup(gameType, tab = 'local') {
     const onlineSeatLabel = document.querySelector('#setup-tab-online .online-field span');
     const onlineNameField = document.getElementById('uno-online-player-name-field');
     const onlineNameInput = document.getElementById('uno-online-player-name');
+    document.getElementById('slf-theme-field').classList.toggle('hidden', gameType !== 'slf');
     slotsEl.innerHTML = '';
     seatSelect.innerHTML = '';
     onlineNameField.classList.remove('hidden');
@@ -1881,7 +2111,7 @@ function openGameSetup(gameType, tab = 'local') {
                         <span>${d.label}</span>
                     </div>
                     <input id="slot-name-${d.id}" type="text" maxlength="20" value="${d.label}" class="ui-input madn-player-name" aria-label="Name für ${d.label}" ${d.defRole === 'human' ? '' : 'hidden'}>
-                    <select id="slot-role-${d.id}" class="ui-select" onchange="toggleMadnNameField(${d.id}, this.value)">
+                    <select id="slot-role-${d.id}" class="ui-select" onchange="toggleLocalNameField(${d.id}, this.value)">
                         <option value="human" ${d.defRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
                         <option value="ai_easy" ${d.defRole === 'ai_easy' ? 'selected' : ''}>🤖 Computer (Leicht)</option>
                         <option value="ai_smart" ${d.defRole === 'ai_smart' ? 'selected' : ''}>🧠 Computer (Schlau)</option>
@@ -1932,23 +2162,26 @@ function openGameSetup(gameType, tab = 'local') {
             `<option value="${index + 1}">Spieler ${index + 1}</option>`
         ).join('');
         if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
-    } else if (['tic', 'slf'].includes(gameType)) {
-        const labels = gameType === 'slf'
-            ? ['Spieler 1', 'Spieler 2']
-            : ['Spieler 1', 'Spieler 2'];
+    } else if (gameType === 'slf') {
+        seatSelect.innerHTML = Array.from({ length: 6 }, (_, index) =>
+            `<option value="${index + 1}">Spieler ${index + 1}</option>`
+        ).join('');
+        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
+    } else if (gameType === 'tic') {
+        const labels = ['Spieler 1', 'Spieler 2'];
         slotsEl.innerHTML = `
             <div class="slot-row">
                 <div class="slot-label-wrap"><span class="slot-dot" style="background:#dc2626"></span><span>${labels[0]}</span></div>
                 <select id="slot-role-1" class="ui-select">
                     <option value="human" selected>👤 Mensch</option>
-                    ${gameType === 'slf' ? '' : '<option value="ai_easy">🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>'}
+                    <option value="ai_easy">🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>
                 </select>
             </div>
             <div class="slot-row">
                 <div class="slot-label-wrap"><span class="slot-dot" style="background:#2563eb"></span><span>${labels[1]}</span></div>
                 <select id="slot-role-2" class="ui-select">
                     <option value="human">👤 Mensch</option>
-                    ${gameType === 'slf' ? '' : '<option value="ai_easy" selected>🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>'}
+                    <option value="ai_easy" selected>🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>
                 </select>
             </div>`;
         seatSelect.innerHTML = `
@@ -1956,42 +2189,40 @@ function openGameSetup(gameType, tab = 'local') {
             <option value="2">${labels[1]}</option>`;
         if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
     } else {
-        const p1Label = gameType === 'muehle' ? 'Weiß (Beginnt)' : 'Rot (Zieht nach oben)';
-        const p2Label = gameType === 'muehle' ? 'Schwarz' : 'Blau (Zieht nach unten)';
-        const c1 = gameType === 'muehle' ? '#f8fafc' : '#dc2626';
-        const c2 = gameType === 'muehle' ? '#1e293b' : '#2563eb';
-
-        slotsEl.innerHTML = `
-            <div class="slot-row">
-                <div class="slot-label-wrap"><span class="slot-dot" style="background:${c1}"></span><span>${p1Label}</span></div>
-                <select id="slot-role-1" class="ui-select">
-                    <option value="human" selected>👤 Mensch</option>
-                    <option value="ai_easy">🤖 Computer (Leicht)</option>
-                    <option value="ai_smart">🧠 Computer (Schlau)</option>
-                </select>
-            </div>
-            <div class="slot-row">
-                <div class="slot-label-wrap"><span class="slot-dot" style="background:${c2}"></span><span>${p2Label}</span></div>
-                <select id="slot-role-2" class="ui-select">
-                    <option value="human">👤 Mensch</option>
-                    <option value="ai_easy">🤖 Computer (Leicht)</option>
-                    <option value="ai_smart" selected>🧠 Computer (Schlau)</option>
-                </select>
-            </div>`;
-        seatSelect.innerHTML = `
-            <option value="1">${p1Label}</option>
-            <option value="2">${p2Label}</option>`;
+        const playerMeta = gameType === 'muehle' ? MUEHLE_META : DAME_META;
+        const labels = gameType === 'muehle'
+            ? [`${playerMeta[1].name} (Beginnt)`, playerMeta[2].name]
+            : [`${playerMeta[1].name} (Zieht nach oben)`, `${playerMeta[2].name} (Zieht nach unten)`];
+        slotsEl.innerHTML = [1, 2].map(id => {
+            const meta = playerMeta[id];
+            const role = id === 1 ? 'human' : 'ai_smart';
+            return `
+                <div class="slot-row">
+                    <div class="slot-label-wrap"><span class="slot-dot" style="background:${meta.color}"></span><span>${labels[id - 1]}</span></div>
+                    <input id="slot-name-${id}" type="text" maxlength="20" value="${meta.name}" class="ui-input" aria-label="Name für ${meta.name}" ${role === 'human' ? '' : 'hidden'}>
+                    <select id="slot-role-${id}" class="ui-select" onchange="toggleLocalNameField(${id}, this.value)">
+                        <option value="human" ${role === 'human' ? 'selected' : ''}>👤 Mensch</option>
+                        <option value="ai_easy">🤖 Computer (Leicht)</option>
+                        <option value="ai_smart" ${role === 'ai_smart' ? 'selected' : ''}>🧠 Computer (Schlau)</option>
+                    </select>
+                </div>`;
+        }).join('');
+        seatSelect.innerHTML = labels.map((label, index) =>
+            `<option value="${index + 1}">${label}</option>`
+        ).join('');
         if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
     }
 
     if (onlineSupported) {
-        onlineNameInput.value = `Spieler ${(parseInt(seatSelect.value, 10) || 0) + 1}`;
+        const seatNumber = parseInt(seatSelect.value, 10) || 0;
+        onlineNameInput.value = `Spieler ${gameType === 'madn' ? seatNumber + 1 : seatNumber}`;
         onlineNameInput.dataset.customized = 'false';
         onlineNameInput.setAttribute('aria-label', `Dein ${info.title}-Name`);
         if (onlineNameInput.dataset.bound !== 'true') {
             seatSelect.addEventListener('change', () => {
                 if (onlineNameInput.dataset.customized !== 'true') {
-                    onlineNameInput.value = `Spieler ${(parseInt(seatSelect.value, 10) || 0) + 1}`;
+                    const seat = parseInt(seatSelect.value, 10) || 0;
+                    onlineNameInput.value = `Spieler ${hub.setupGameType === 'madn' ? seat + 1 : seat}`;
                 }
             });
             onlineNameInput.addEventListener('input', () => {
@@ -2065,7 +2296,7 @@ let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
 function updateBoardDimensions() {
     if (!boardWrapper || !boardSquare || hub.view !== 'GAME') return;
     const rect = boardWrapper.getBoundingClientRect();
-    if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
+    if (['uno', 'romme', 'maumau', 'slf'].includes(hub.gameType)) {
         boardSquare.style.width = `${Math.floor(rect.width)}px`;
         boardSquare.style.height = `${Math.floor(rect.height)}px`;
     } else {
@@ -2080,6 +2311,8 @@ function updateBoardDimensions() {
     canvas.height = Math.round(innerRect.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (madn3dRenderer && hub.gameType === 'madn') {
+        madn3dRenderer.resize(innerRect.width, innerRect.height, dpr);
+    } else if (madn3dRenderer && ['muehle', 'dame'].includes(hub.gameType)) {
         madn3dRenderer.resize(innerRect.width, innerRect.height, dpr);
     }
 
@@ -2680,6 +2913,7 @@ const MUEHLE_META = {
 
 const muehle = {
     board: Array(24).fill(0),
+    playerNames: { 1: 'Weiß', 2: 'Schwarz' },
     turn: 1,
     phase: 'PLACE',
     stage: 'SETZEN',
@@ -2699,6 +2933,10 @@ function canControlMuehle() {
 
 function applyMuehleRemote(r) {
     muehle.board = r.board || Array(24).fill(0);
+    muehle.playerNames = {
+        1: normalizeUnoPlayerName(r.playerNames?.[1] || MUEHLE_META[1].name, 1),
+        2: normalizeUnoPlayerName(r.playerNames?.[2] || MUEHLE_META[2].name, 2)
+    };
     muehle.turn = r.turn || 1;
     muehle.phase = r.phase || 'PLACE';
     muehle.stage = r.stage || 'SETZEN';
@@ -2885,6 +3123,14 @@ function isMuehleInteractive(id) {
 }
 
 function renderMuehleBoard() {
+    if (madn3dRenderer && document.getElementById('game-view').classList.contains('madn-3d')) {
+        madn3dRenderer.renderMuehle({
+            board: muehle.board,
+            interactiveNodes: MUEHLE_NODES.filter(node => isMuehleInteractive(node.id)).map(node => node.id)
+        });
+        return;
+    }
+
     const { size, step } = metrics;
     ctx.clearRect(0, 0, size, size);
 
@@ -2935,14 +3181,15 @@ function renderMuehleBoard() {
 }
 
 // --- 7. SPIEL 3: DAME (8x8 MIT SCHLAGZWANG, MEHRFACHSCHLAG & DAME-KRONE) ---
-// Werte auf dem 8x8-Brett: 0 = leer, 1 = Rot (zieht r - 1), 2 = Blau (zieht r + 1), 3 = Rot-Dame, 4 = Blau-Dame
+// Werte auf dem 8x8-Brett: 0 = leer, 1 = Weiß (zieht r - 1), 2 = Schwarz (zieht r + 1), 3/4 = Dame
 const DAME_META = {
-    1: { name: 'Rot', color: '#dc2626', light: '#fca5a5', dark: '#7f1d1d', textHex: '#fca5a5' },
-    2: { name: 'Blau', color: '#2563eb', light: '#93c5fd', dark: '#1e3a8a', textHex: '#93c5fd' }
+    1: { name: 'Weiß', color: '#f8fafc', light: '#ffffff', dark: '#64748b', textHex: '#f8fafc' },
+    2: { name: 'Schwarz', color: '#1e293b', light: '#475569', dark: '#020617', textHex: '#cbd5e1' }
 };
 
 const dame = {
     board: [],
+    playerNames: { 1: 'Weiß', 2: 'Schwarz' },
     turn: 1,
     phase: 'SELECT_OR_MOVE', // 'SELECT_OR_MOVE' | 'CHAIN_CAPTURE' | 'GAME_OVER'
     roles: { 1: 'human', 2: 'ai_smart' },
@@ -2956,12 +3203,12 @@ function createInitialDameBoard() {
     const b = Array.from({ length: 8 }, () => Array(8).fill(0));
     for (let r = 0; r < 3; r++) {
         for (let c = 0; c < 8; c++) {
-            if ((r + c) % 2 === 1) b[r][c] = 2; // Blau oben
+            if ((r + c) % 2 === 1) b[r][c] = 2; // Schwarz oben
         }
     }
     for (let r = 5; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
-            if ((r + c) % 2 === 1) b[r][c] = 1; // Rot unten
+            if ((r + c) % 2 === 1) b[r][c] = 1; // Weiß unten
         }
     }
     return b;
@@ -2985,6 +3232,10 @@ function canControlDame() {
 
 function applyDameRemote(r) {
     dame.board = r.board || createInitialDameBoard();
+    dame.playerNames = {
+        1: normalizeUnoPlayerName(r.playerNames?.[1] || DAME_META[1].name, 1),
+        2: normalizeUnoPlayerName(r.playerNames?.[2] || DAME_META[2].name, 2)
+    };
     dame.turn = r.turn || 1;
     dame.phase = r.phase || 'SELECT_OR_MOVE';
     dame.roles = r.roles || dame.roles;
@@ -3171,6 +3422,24 @@ function scheduleDameAI() {
 }
 
 function renderDameBoard() {
+    if (madn3dRenderer && document.getElementById('game-view').classList.contains('madn-3d')) {
+        const valid = canControlDame()
+            ? getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos)
+            : [];
+        const activeMoves = dame.selected
+            ? valid.filter(move => move.fromR === dame.selected.r && move.fromC === dame.selected.c)
+            : valid;
+        madn3dRenderer.renderDame({
+            board: dame.board,
+            highlighted: activeMoves.map(move => ({
+                row: move.toR,
+                col: move.toC,
+                captured: move.isCapture
+            }))
+        });
+        return;
+    }
+
     const { cell, pad } = metrics;
     ctx.clearRect(0, 0, metrics.size, metrics.size);
 
@@ -3238,8 +3507,64 @@ function renderDameBoard() {
 }
 
 // --- 8. GEMEINSAME POINTER-INTERAKTION & SIEGEREHRUNG ---
+function handleMuehleNodePress(hitId) {
+    if (!canControlMuehle()) return;
+    if (muehle.phase === 'PLACE' && muehle.board[hitId] === 0) {
+        executeMuehlePlace(hitId);
+    } else if (muehle.phase === 'REMOVE') {
+        if (getMuehleRemovable(muehle.turn === 1 ? 2 : 1).includes(hitId)) executeMuehleRemove(hitId);
+    } else if (muehle.phase === 'MOVE') {
+        if (muehle.selectedNode === null) {
+            if (muehle.board[hitId] === muehle.turn && getMuehleTargets(hitId, muehle.turn).length > 0) {
+                muehle.selectedNode = hitId; refreshAllUI(); renderMuehleBoard();
+            }
+        } else if (hitId === muehle.selectedNode) {
+            muehle.selectedNode = null; refreshAllUI(); renderMuehleBoard();
+        } else if (getMuehleTargets(muehle.selectedNode, muehle.turn).includes(hitId)) {
+            executeMuehleMove(muehle.selectedNode, hitId);
+        } else if (muehle.board[hitId] === muehle.turn && getMuehleTargets(hitId, muehle.turn).length > 0) {
+            muehle.selectedNode = hitId; refreshAllUI(); renderMuehleBoard();
+        }
+    }
+}
+
+function handleDameSquarePress(r, c) {
+    if (!canControlDame()) return;
+    const valid = getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos);
+    if (dame.phase === 'CHAIN_CAPTURE') {
+        const chainHit = valid.find(move => move.toR === r && move.toC === c);
+        if (chainHit) executeDameMove(chainHit);
+        return;
+    }
+
+    if (dame.selected) {
+        const move = valid.find(candidate =>
+            candidate.fromR === dame.selected.r && candidate.fromC === dame.selected.c &&
+            candidate.toR === r && candidate.toC === c
+        );
+        if (move) { executeDameMove(move); return; }
+    }
+
+    if (valid.some(move => move.fromR === r && move.fromC === c)) {
+        dame.selected = { r, c };
+        refreshAllUI(); renderDameBoard();
+    } else if (dame.selected) {
+        dame.selected = null;
+        refreshAllUI(); renderDameBoard();
+    }
+}
+
 madn3dCanvas.addEventListener('madn3dselect', event => {
-    if (hub.view !== 'GAME' || hub.gameType !== 'madn' || madn.phase !== 'SELECT_PIECE') return;
+    if (hub.view !== 'GAME') return;
+    if (hub.gameType === 'muehle' && event.detail.type === 'muehle-node') {
+        handleMuehleNodePress(event.detail.nodeId);
+        return;
+    }
+    if (hub.gameType === 'dame' && event.detail.type === 'dame-square') {
+        handleDameSquarePress(event.detail.row, event.detail.col);
+        return;
+    }
+    if (hub.gameType !== 'madn' || madn.phase !== 'SELECT_PIECE') return;
     const player = madn.players[madn.currentIdx];
     if (!canControlMadn(player)) return;
     const move = madn.validMoves.find(candidate => {
@@ -3272,7 +3597,6 @@ canvas.addEventListener('pointerdown', (e) => {
             }
         }
     } else if (hub.gameType === 'muehle') {
-        if (!canControlMuehle()) return;
         const hitR = metrics.step * 0.42;
         let hitId = null;
         for (const n of MUEHLE_NODES) {
@@ -3280,49 +3604,12 @@ canvas.addEventListener('pointerdown', (e) => {
             if (Math.hypot(px - np.x, py - np.y) <= hitR) { hitId = n.id; break; }
         }
         if (hitId === null) return;
-
-        if (muehle.phase === 'PLACE' && muehle.board[hitId] === 0) {
-            executeMuehlePlace(hitId);
-        } else if (muehle.phase === 'REMOVE') {
-            if (getMuehleRemovable(muehle.turn === 1 ? 2 : 1).includes(hitId)) executeMuehleRemove(hitId);
-        } else if (muehle.phase === 'MOVE') {
-            if (muehle.selectedNode === null) {
-                if (muehle.board[hitId] === muehle.turn && getMuehleTargets(hitId, muehle.turn).length > 0) {
-                    muehle.selectedNode = hitId; refreshAllUI(); renderMuehleBoard();
-                }
-            } else if (hitId === muehle.selectedNode) {
-                muehle.selectedNode = null; refreshAllUI(); renderMuehleBoard();
-            } else if (getMuehleTargets(muehle.selectedNode, muehle.turn).includes(hitId)) {
-                executeMuehleMove(muehle.selectedNode, hitId);
-            } else if (muehle.board[hitId] === muehle.turn && getMuehleTargets(hitId, muehle.turn).length > 0) {
-                muehle.selectedNode = hitId; refreshAllUI(); renderMuehleBoard();
-            }
-        }
+        handleMuehleNodePress(hitId);
     } else if (hub.gameType === 'dame') {
-        if (!canControlDame()) return;
         const c = Math.floor((px - metrics.pad) / metrics.cell);
         const r = Math.floor((py - metrics.pad) / metrics.cell);
         if (r < 0 || r >= 8 || c < 0 || c >= 8) return;
-
-        const valid = getAllDameValidMoves(dame.turn, dame.board, dame.forcedChainPos);
-        if (dame.phase === 'CHAIN_CAPTURE') {
-            const chainHit = valid.find(m => m.toR === r && m.toC === c);
-            if (chainHit) executeDameMove(chainHit);
-            return;
-        }
-
-        if (dame.selected) {
-            const mv = valid.find(m => m.fromR === dame.selected.r && m.fromC === dame.selected.c && m.toR === r && m.toC === c);
-            if (mv) { executeDameMove(mv); return; }
-        }
-
-        if (valid.some(m => m.fromR === r && m.fromC === c)) {
-            dame.selected = { r, c };
-            refreshAllUI(); renderDameBoard();
-        } else if (dame.selected) {
-            dame.selected = null;
-            refreshAllUI(); renderDameBoard();
-        }
+        handleDameSquarePress(r, c);
     }
 });
 
@@ -3356,10 +3643,10 @@ function showVictoryModal(playSound) {
         });
     } else if (hub.gameType === 'muehle') {
         const w = MUEHLE_META[muehle.winner];
-        document.getElementById('victory-winner-text').textContent = `${w.name} gewinnt! ${muehle.winReason}`;
+        document.getElementById('victory-winner-text').textContent = `${muehle.playerNames[muehle.winner] || w.name} gewinnt! ${muehle.winReason}`;
     } else if (hub.gameType === 'dame') {
         const w = DAME_META[dame.winner];
-        document.getElementById('victory-winner-text').textContent = `${w.name} gewinnt! ${dame.winReason}`;
+        document.getElementById('victory-winner-text').textContent = `${dame.playerNames[dame.winner] || w.name} gewinnt! ${dame.winReason}`;
     } else if (hub.gameType === 'tic') {
         document.getElementById('victory-winner-text').textContent =
             tic.winner === 3 ? 'Unentschieden!' : `Spieler ${tic.winner === 1 ? 'X' : 'O'} gewinnt!`;
@@ -3382,6 +3669,31 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         initUnoLobby(mySeat, playerName);
     } else if (gameType === 'romme' || gameType === 'maumau') {
         initCardGameLobby(gameType, mySeat, playerName);
+    } else if (gameType === 'slf') {
+        if (slf.timerId) clearInterval(slf.timerId);
+        slf.timerId = null;
+        slf.timerRoundKey = null;
+        slf.playerIds = [mySeat];
+        slf.playerNames = { [mySeat]: normalizeUnoPlayerName(playerName, mySeat) };
+        slf.hostSeat = mySeat;
+        slf.started = false;
+        slf.theme = document.getElementById('slf-theme-select').value;
+        slf.categories = SLF_CATEGORY_PACKS[slf.theme].categories;
+        slf.phase = 'lobby';
+        slf.round = 0;
+        slf.roundStartedAt = null;
+        slf.letter = 'A';
+        slf.seconds = 60;
+        slf.running = false;
+        slf.submittedPlayers = [];
+        slf.answersByPlayer = {};
+        slf.scoresByPlayer = { [mySeat]: 0 };
+        slf.roundScoresByPlayer = {};
+        slf.draftAnswers = {};
+        slf.submissionPending = false;
+        slf.expiryPending = false;
+        slf.startPending = false;
+        slf.renderKey = null;
     } else if (gameType === 'madn') {
         madn.players = [{
             id: mySeat, name: normalizeUnoPlayerName(playerName, mySeat), role: 'human', isAI: false, finished: false,
@@ -3397,10 +3709,14 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
     } else if (gameType === 'muehle') {
         muehle.board = Array(24).fill(0); muehle.turn = 1; muehle.phase = 'PLACE'; muehle.stage = 'SETZEN';
         muehle.unplaced = { 1: 9, 2: 9 }; muehle.roles = { 1: 'human', 2: 'human' };
+        muehle.playerNames = { 1: MUEHLE_META[1].name, 2: MUEHLE_META[2].name };
+        muehle.playerNames[mySeat] = normalizeUnoPlayerName(playerName, mySeat);
         muehle.selectedNode = null; muehle.lastMillNodes = []; muehle.winner = null; muehle.winReason = '';
     } else {
         dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
         dame.roles = { 1: 'human', 2: 'human' }; dame.selected = null; dame.forcedChainPos = null;
+        dame.playerNames = { 1: DAME_META[1].name, 2: DAME_META[2].name };
+        dame.playerNames[mySeat] = normalizeUnoPlayerName(playerName, mySeat);
         dame.winner = null; dame.winReason = '';
     }
 }
@@ -3442,6 +3758,7 @@ async function startOnlineUnoGame() {
 
 async function startOnlineCardGame() {
     if (hub.gameType === 'uno') return startOnlineUnoGame();
+    if (hub.gameType === 'slf') return startOnlineSlfGame();
     if (!online.active || !['romme', 'maumau'].includes(hub.gameType)) return;
     const game = hub.gameType === 'romme' ? romme : maumau;
     if (game.started || online.mySeat !== game.hostSeat) return;
@@ -3481,14 +3798,155 @@ async function startOnlineCardGame() {
     else renderMauMauBoard();
 }
 
+async function startOnlineSlfGame() {
+    if (!online.active || hub.gameType !== 'slf' || slf.started || online.mySeat !== slf.hostSeat) return;
+    await syncOnlineStateNow();
+    if (!online.active || hub.gameType !== 'slf' || slf.started || online.mySeat !== slf.hostSeat) return;
+    if (slf.playerIds.length < 2) {
+        document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
+        return;
+    }
+
+    slf.startPending = true;
+    syncUnoLobbyPanel();
+    try {
+        const { data, error } = await sbClient.rpc('start_slf_game', {
+            p_room_code: online.roomCode,
+            p_host_seat: online.mySeat
+        });
+        if (!online.active || hub.gameType !== 'slf') return;
+        if (error || !data || !data.state) {
+            showOnlineError(error ? error.message : 'Die Runde konnte nicht gestartet werden.');
+            return;
+        }
+        lastOnlineVersion = data.version;
+        applyRemotePayload(data.state);
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    } finally {
+        slf.startPending = false;
+        syncUnoLobbyPanel();
+    }
+}
+
+function applySlfRpcResult(data, error, fallbackMessage) {
+    if (!online.active || hub.gameType !== 'slf') return false;
+    if (error || !data || !data.state) {
+        if (error) showOnlineError(error.message);
+        else showOnlineError(fallbackMessage);
+        return false;
+    }
+    lastOnlineVersion = data.version;
+    applyRemotePayload(data.state);
+    return true;
+}
+
+async function startSlfRound() {
+    if (!online.active || hub.gameType !== 'slf' || slf.phase !== 'results'
+        || slf.round >= SLF_TOTAL_ROUNDS) return;
+    try {
+        const { data, error } = await sbClient.rpc('start_slf_round', {
+            p_room_code: online.roomCode,
+            p_seat: online.mySeat,
+            p_round: slf.round
+        });
+        applySlfRpcResult(data, error, 'Die nächste Runde konnte nicht gestartet werden.');
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    }
+}
+
+async function stopSlfRound() {
+    if (!online.active || hub.gameType !== 'slf'
+        || slf.phase !== 'writing'
+        || slf.submittedPlayers.includes(online.mySeat)
+        || slf.submissionPending) return;
+
+    const answers = {};
+    slf.categories.forEach((category, index) => {
+        const input = document.getElementById(`slf-answer-${index}`);
+        answers[category] = input ? input.value.trim() : '';
+    });
+
+    slf.submissionPending = true;
+    const submitButton = document.getElementById('slf-submit');
+    if (submitButton) submitButton.disabled = true;
+    try {
+        const { data, error } = await sbClient.rpc('submit_slf_answers', {
+            p_room_code: online.roomCode,
+            p_seat: online.mySeat,
+            p_round: slf.round,
+            p_answers: answers
+        });
+        if (!applySlfRpcResult(data, error, 'Die Antworten konnten nicht abgegeben werden.')) {
+            slf.submissionPending = false;
+            if (slf.phase === 'writing') renderSlfPanel();
+            return;
+        }
+        slf.submissionPending = false;
+    } catch (error) {
+        slf.submissionPending = false;
+        showOnlineError(error.message || String(error));
+        if (slf.phase === 'writing') renderSlfPanel();
+    }
+}
+
+async function expireSlfRound() {
+    if (!online.active || hub.gameType !== 'slf' || slf.phase !== 'writing' || slf.expiryPending) return;
+    slf.expiryPending = true;
+    try {
+        const { data, error } = await sbClient.rpc('expire_slf_round', {
+            p_room_code: online.roomCode,
+            p_round: slf.round
+        });
+        if (!applySlfRpcResult(data, error, 'Die abgelaufene Runde konnte nicht ausgewertet werden.')
+            || slf.phase === 'writing') {
+            slf.expiryPending = false;
+        }
+    } catch (error) {
+        slf.expiryPending = false;
+        showOnlineError(error.message || String(error));
+    }
+}
+
+function syncSlfTimer() {
+    if (slf.phase !== 'writing' || !slf.roundStartedAt) {
+        if (slf.timerId) clearInterval(slf.timerId);
+        slf.timerId = null;
+        slf.timerRoundKey = null;
+        slf.running = false;
+        return;
+    }
+    const roundKey = `${slf.round}:${slf.roundStartedAt}`;
+    if (slf.timerId && slf.timerRoundKey === roundKey) return;
+    if (slf.timerId) clearInterval(slf.timerId);
+    slf.timerRoundKey = roundKey;
+    slf.running = true;
+    slf.expiryPending = false;
+    const updateTime = () => {
+        slf.seconds = Math.max(0, Math.ceil((Number(slf.roundStartedAt) + 60000 - Date.now()) / 1000));
+        const timeEl = document.getElementById('slf-time');
+        if (timeEl) timeEl.textContent = `${slf.seconds}s`;
+        const statusBadge = document.getElementById('status-badge');
+        if (statusBadge) statusBadge.textContent = `${slf.seconds}s`;
+        if (slf.seconds === 0) expireSlfRound();
+    };
+    updateTime();
+    slf.timerId = setInterval(updateTime, 1000);
+}
+
 function startLocalGame() {
+    const gType = hub.setupGameType;
+    if (gType === 'slf') {
+        switchSetupTab('online');
+        return;
+    }
+
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = null;
     online.active = false;
     online.roomCode = null;
     lastOnlineVersion = 0;
-
-    const gType = hub.setupGameType;
 
     if (gType === 'madn') {
         const list = [];
@@ -3530,6 +3988,12 @@ function startLocalGame() {
             1: document.getElementById('slot-role-1').value,
             2: document.getElementById('slot-role-2').value
         };
+        muehle.playerNames = Object.fromEntries([1, 2].map(id => [
+            id,
+            muehle.roles[id] === 'human'
+                ? normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id)
+                : MUEHLE_META[id].name
+        ]));
         muehle.selectedNode = null; muehle.lastMillNodes = []; muehle.winner = null; muehle.winReason = '';
         hub.gameType = 'muehle';
         closeSetupModal();
@@ -3613,20 +4077,18 @@ function startLocalGame() {
             renderMauMauBoard();
             scheduleMauMauAI();
         }
-    } else if (gType === 'slf') {
-        hub.gameType = 'slf';
-        closeSetupModal();
-        enterGameView();
-        document.getElementById('game-log').innerHTML = '';
-        logEvent('🌍 Neue Stadt-Land-Fluss-Runde gestartet!', '#fcd34d');
-        startSlfRound();
-        refreshAllUI();
     } else {
         dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
         dame.roles = {
             1: document.getElementById('slot-role-1').value,
             2: document.getElementById('slot-role-2').value
         };
+        dame.playerNames = Object.fromEntries([1, 2].map(id => [
+            id,
+            dame.roles[id] === 'human'
+                ? normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id)
+                : DAME_META[id].name
+        ]));
         dame.selected = null; dame.forcedChainPos = null; dame.winner = null; dame.winReason = '';
         hub.gameType = 'dame';
         closeSetupModal();
@@ -3720,9 +4182,12 @@ function refreshAllUI() {
         grid.className = 'players-grid';
 
         const meta = MUEHLE_META[muehle.turn];
+        const playerName = muehle.playerNames[muehle.turn] || meta.name;
         const mine = canControlMuehle();
         document.getElementById('turn-badge-dot').style.backgroundColor = meta.color;
-        document.getElementById('turn-player-label').textContent = `${meta.name} (${formatRoleName(muehle.roles[muehle.turn], muehle.turn === online.mySeat)})`;
+        document.getElementById('turn-player-label').textContent = `${playerName} (${formatRoleName(muehle.roles[muehle.turn], muehle.turn === online.mySeat)})`;
+        document.getElementById('madn-minimal-dot').style.backgroundColor = meta.color;
+        document.getElementById('madn-minimal-name').textContent = playerName;
 
         const stBadge = document.getElementById('status-badge');
         const hint = document.getElementById('board-hint');
@@ -3754,7 +4219,7 @@ function refreshAllUI() {
             grid.innerHTML += `
                 <div class="player-card${active ? ' active' : ''}">
                     <div class="player-card-top">
-                        <div class="player-name-wrap"><span class="player-color-dot" style="background:${m.color}"></span><span class="player-card-name">${m.name}</span></div>
+                        <div class="player-name-wrap"><span class="player-color-dot" style="background:${m.color}"></span><span class="player-card-name">${muehle.playerNames[id] || m.name}</span></div>
                     </div>
                     <div class="player-card-stats">Brett: <strong>${countMuehleOnBoard(id)}</strong> • Vorrat: <strong>${muehle.unplaced[id]}</strong></div>
                 </div>`;
@@ -3765,9 +4230,12 @@ function refreshAllUI() {
         grid.className = 'players-grid';
 
         const meta = DAME_META[dame.turn];
+        const playerName = dame.playerNames[dame.turn] || meta.name;
         const mine = canControlDame();
         document.getElementById('turn-badge-dot').style.backgroundColor = meta.color;
-        document.getElementById('turn-player-label').textContent = `${meta.name} (${formatRoleName(dame.roles[dame.turn], dame.turn === online.mySeat)})`;
+        document.getElementById('turn-player-label').textContent = `${playerName} (${formatRoleName(dame.roles[dame.turn], dame.turn === online.mySeat)})`;
+        document.getElementById('madn-minimal-dot').style.backgroundColor = meta.color;
+        document.getElementById('madn-minimal-name').textContent = playerName;
 
         const stBadge = document.getElementById('status-badge');
         const hint = document.getElementById('board-hint');
@@ -3790,7 +4258,7 @@ function refreshAllUI() {
             grid.innerHTML += `
                 <div class="player-card${active ? ' active' : ''}">
                     <div class="player-card-top">
-                        <div class="player-name-wrap"><span class="player-color-dot" style="background:${m.color}"></span><span class="player-card-name">${m.name}</span></div>
+                        <div class="player-name-wrap"><span class="player-color-dot" style="background:${m.color}"></span><span class="player-card-name">${dame.playerNames[id] || m.name}</span></div>
                     </div>
                     <div class="player-card-stats">Steine: <strong>${countDamePieces(id)}</strong></div>
                 </div>`;
@@ -3837,10 +4305,14 @@ function refreshAllUI() {
             sub = game.started ? `Hand: ${(game.hands[game.turn] || []).length} Karten • Stapel: ${game.stock.length}` : '';
             playerName = game.started ? normalizeUnoPlayerName(game.playerNames[game.turn], game.turn) : gameTitle;
         } else if (hub.gameType === 'slf') {
-            title = `Runde ${slf.round}`;
-            status = slf.running ? `${slf.seconds}s` : 'Bereit';
-            hint = slf.running ? `Startbuchstabe ${slf.letter}` : 'Runde auswerten.';
-            sub = `${slf.categories.length} Kategorien`;
+            title = `Runde ${slf.round}/${SLF_TOTAL_ROUNDS}`;
+            status = slf.running ? `${slf.seconds}s`
+                : slf.phase === 'finished' ? 'Fertig'
+                    : slf.phase === 'results' ? 'Auswertung' : 'Warteraum';
+            hint = slf.running ? `Startbuchstabe ${slf.letter}`
+                : slf.phase === 'finished' ? 'Alle 6 Runden sind beendet.'
+                    : slf.phase === 'results' ? 'Die Runde ist ausgewertet.' : 'Warte auf Mitspieler.';
+            sub = SLF_CATEGORY_PACKS[slf.theme].label;
             playerName = 'Gemeinsame Runde';
         }
 
@@ -3853,6 +4325,33 @@ function refreshAllUI() {
         document.getElementById('btn-deselect').classList.add('hidden');
 
         grid.innerHTML = '';
+        if (hub.gameType === 'slf') {
+            const playerColors = ['#34d399', '#fbbf24', '#60a5fa', '#f87171', '#c084fc', '#fb923c'];
+            slf.playerIds.forEach((id, index) => {
+                const playerCard = document.createElement('div');
+                playerCard.className = 'player-card slf-player-card';
+                const top = document.createElement('div');
+                top.className = 'player-card-top';
+                const nameWrap = document.createElement('div');
+                nameWrap.className = 'player-name-wrap';
+                const dot = document.createElement('span');
+                dot.className = 'player-color-dot';
+                dot.style.backgroundColor = playerColors[index];
+                const name = document.createElement('span');
+                name.className = 'player-card-name';
+                name.textContent = slf.playerNames[id] || `Wartet auf Spieler ${id}`;
+                nameWrap.append(dot, name);
+                top.appendChild(nameWrap);
+                playerCard.appendChild(top);
+                const stats = document.createElement('div');
+                stats.className = 'player-card-stats';
+                stats.textContent = `${slf.scoresByPlayer[id] || 0} Punkte`;
+                playerCard.appendChild(stats);
+                grid.appendChild(playerCard);
+            });
+            return;
+        }
+
         if (hub.gameType === 'uno') {
             uno.playerIds.forEach(id => {
                 const playerCard = document.createElement('div');
@@ -3914,7 +4413,7 @@ function refreshAllUI() {
 }
 
 function playUnoCard(index, chosenColor = null) {
-    if (!canActUnoTurn() || uno.pendingWildIndex !== null) return;
+    if (!canActUnoTurn() || isUnoHandoffPending() || uno.pendingWildIndex !== null) return;
     const card = uno.hands[uno.turn][index];
     if (!canPlayUnoCard(card)) return;
     const isWild = card.type === 'wild' || card.type === 'wildDraw4';
@@ -3959,16 +4458,18 @@ function playUnoCard(index, chosenColor = null) {
     } else {
         uno.turn = nextPlayer;
     }
+    if (uno.turn !== currentPlayer) uno.handRevealed = false;
     refreshAllUI(); renderUnoBoard();
     pushOnlineState();
     scheduleUnoAI();
 }
 
 function drawUnoCard() {
-    if (!canActUnoTurn() || uno.pendingWildIndex !== null) return;
+    if (!canActUnoTurn() || isUnoHandoffPending() || uno.pendingWildIndex !== null) return;
     const card = takeUnoCardFromStock();
     if (card) uno.hands[uno.turn].push(card);
     uno.turn = getNextUnoPlayer(uno.turn);
+    uno.handRevealed = false;
     refreshAllUI(); renderUnoBoard();
     pushOnlineState();
     scheduleUnoAI();
@@ -4125,71 +4626,194 @@ function getCardLayout(hand) {
     return { cardW, cardH, w, gap, startX, y };
 }
 
-function startSlfRound() {
-    if (slf.timerId) clearInterval(slf.timerId);
-    const letters = 'ABCDEFGHIKLMNOPRSTUVW';
-    slf.letter = letters[Math.floor(Math.random() * letters.length)];
-    slf.seconds = 60;
-    slf.running = true;
-    slf.answers = {};
-    renderSlfPanel();
-    slf.timerId = setInterval(() => {
-        if (!slf.running) return;
-        slf.seconds--;
-        if (slf.seconds <= 0) {
-            slf.seconds = 0;
-            stopSlfRound();
-        } else {
-            document.getElementById('slf-time').textContent = `${slf.seconds}s`;
-        }
-    }, 1000);
-}
-
 function renderSlfPanel() {
     const panel = document.getElementById('word-game-panel');
+    if (!slf.started) {
+        panel.innerHTML = `
+            <div class="slf-topbar">
+                <div>
+                    <span class="slf-overline">STADT · LAND · FLUSS</span>
+                    <h2 class="slf-title">Online-Spielraum</h2>
+                </div>
+            </div>
+            <p>Der Gastgeber startet das Spiel, sobald mindestens ein Mitspieler beigetreten ist. Insgesamt können bis zu 6 Spieler mitspielen.</p>`;
+        syncUnoLobbyPanel();
+        return;
+    }
+
+    if (slf.phase === 'results') {
+        renderSlfResults(panel);
+        syncUnoLobbyPanel();
+        return;
+    }
+    if (slf.phase === 'finished') {
+        renderSlfResults(panel);
+        syncUnoLobbyPanel();
+        return;
+    }
+
+    const mySubmission = slf.submittedPlayers.includes(online.mySeat);
     panel.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center">
-            <strong style="font-size:1.15rem">Buchstabe: ${slf.letter}</strong>
-            <strong id="slf-time" style="color:#fcd34d">${slf.seconds}s</strong>
+        <div class="slf-topbar">
+            <div>
+                <span class="slf-overline">${SLF_CATEGORY_PACKS[slf.theme].label.toUpperCase()}</span>
+                <h2 class="slf-title">Runde ${slf.round} von ${SLF_TOTAL_ROUNDS}</h2>
+            </div>
+            <div class="slf-timer">
+                <span>ZEIT</span>
+                <strong id="slf-time">${slf.seconds}s</strong>
+            </div>
         </div>
-        <div class="word-game-grid">
+        <div class="slf-letter-card">
+            <span class="slf-letter-caption">STARTBUCHSTABE</span>
+            <strong class="slf-letter-value">${slf.letter}</strong>
+            <span class="slf-letter-hint">Jede Antwort beginnt mit ${slf.letter}</span>
+        </div>
+        <div class="slf-player-chips">
+            ${slf.playerIds.map(id => `<span class="slf-player-chip"><i></i><strong id="slf-player-${id}"></strong></span>`).join('')}
+        </div>
+        <div class="slf-category-grid">
             ${slf.categories.map((category, index) => `
-                <label class="word-game-field">${category}
-                    <input id="slf-answer-${index}" maxlength="40" placeholder="${slf.letter}...">
+                <label class="slf-category-card" for="slf-answer-${index}">
+                    <span>${category}</span>
+                    <input id="slf-answer-${index}" maxlength="40" placeholder="Antwort mit ${slf.letter} …"
+                        autocomplete="off" ${mySubmission || slf.submissionPending ? 'disabled' : ''}>
                 </label>
             `).join('')}
         </div>
-        <button onclick="stopSlfRound()" class="btn-primary-lg">⏹ Runde beenden</button>
-        <button onclick="startSlfRound()" class="btn-secondary">Neue Runde</button>`;
-}
+        <p id="slf-round-status" role="status"></p>
+        <div class="slf-actions">
+            <button id="slf-submit" onclick="stopSlfRound()" class="btn-primary-lg"
+                ${mySubmission || slf.submissionPending ? 'disabled' : ''}>
+                ${mySubmission ? 'Antworten abgegeben' : 'Antworten abgeben'}
+            </button>
+        </div>`;
 
-function stopSlfRound() {
-    if (slf.timerId) clearInterval(slf.timerId);
-    slf.timerId = null;
-    slf.running = false;
-    let points = 0;
+    slf.playerIds.forEach(id => {
+        const name = document.getElementById(`slf-player-${id}`);
+        if (name) name.textContent = slf.playerNames[id] || `Spieler ${id}`;
+    });
     slf.categories.forEach((category, index) => {
         const input = document.getElementById(`slf-answer-${index}`);
-        const value = input ? input.value.trim() : '';
-        if (value && value.toUpperCase().startsWith(slf.letter)) {
-            slf.answers[category] = value;
-            points++;
-        }
+        input.value = slf.draftAnswers[category] || '';
+        input.addEventListener('input', () => {
+            slf.draftAnswers[category] = input.value;
+        });
     });
-    const panel = document.getElementById('word-game-panel');
+
+    const status = document.getElementById('slf-round-status');
+    if (mySubmission) {
+        const waitingFor = slf.playerIds.length - slf.submittedPlayers.length;
+        status.textContent = waitingFor
+            ? `Deine Antworten sind gespeichert. Noch ${waitingFor} Mitspieler offen.`
+            : 'Alle Antworten sind abgegeben.';
+    } else if (slf.submittedPlayers.length) {
+        status.textContent = `${slf.submittedPlayers.length} Mitspieler haben bereits abgegeben.`;
+    }
+    syncUnoLobbyPanel();
+}
+
+function renderSlfResults(panel) {
+    const computedScores = Object.fromEntries(slf.playerIds.map(id => [id, 0]));
+    const resultRows = slf.categories.map(category => {
+        const answers = Object.fromEntries(slf.playerIds.map(id => {
+            const value = slf.answersByPlayer[id]?.[category] || '';
+            const valid = value.trim().length > 0
+                && value.trim().normalize('NFC').slice(0, 1).toLocaleLowerCase('de-DE')
+                    === slf.letter.toLocaleLowerCase('de-DE');
+            return [id, { value, valid }];
+        }));
+        const ids = slf.playerIds;
+        const duplicatePlayers = new Set();
+        ids.forEach(id => {
+            if (!answers[id].valid) return;
+            const normalized = answers[id].value.trim().normalize('NFC').toLocaleLowerCase('de-DE');
+            const hasDuplicate = ids.some(otherId => otherId !== id
+                && answers[otherId].valid
+                && answers[otherId].value.trim().normalize('NFC').toLocaleLowerCase('de-DE') === normalized);
+            if (hasDuplicate) duplicatePlayers.add(id);
+            else computedScores[id]++;
+        });
+        return { category, answers, duplicatePlayers };
+    });
+    const roundScores = Object.fromEntries(slf.playerIds.map(id => [
+        id,
+        Number.isInteger(slf.roundScoresByPlayer[id]) ? slf.roundScoresByPlayer[id] : computedScores[id]
+    ]));
+    const totals = Object.fromEntries(slf.playerIds.map(id => [id, slf.scoresByPlayer[id] || 0]));
+    const isFinished = slf.phase === 'finished' || slf.round === SLF_TOTAL_ROUNDS;
+    const ranking = [...slf.playerIds].sort((a, b) => totals[b] - totals[a] || slf.playerIds.indexOf(a) - slf.playerIds.indexOf(b));
+    let previousScore = null;
+    let previousRank = 0;
+    const rankingRows = ranking.map((id, index) => {
+        const rank = totals[id] === previousScore ? previousRank : index + 1;
+        previousScore = totals[id];
+        previousRank = rank;
+        return { id, rank };
+    });
+
     panel.innerHTML = `
-        <div style="text-align:center">
-            <strong style="font-size:1.3rem;color:#fcd34d">${points} gültige Punkte</strong>
-            <p style="margin:8px 0">Buchstabe: ${slf.letter}</p>
+        <div class="slf-results-header">
+            <span class="slf-overline">${SLF_CATEGORY_PACKS[slf.theme].label.toUpperCase()} · ${isFinished ? 'ENDSTAND' : `RUNDE ${slf.round} VON ${SLF_TOTAL_ROUNDS}`}</span>
+            <h2 class="slf-title">${isFinished ? 'Endstand nach 6 Runden' : 'Rundenergebnis'}</h2>
+            <p>Startbuchstabe <strong class="slf-result-letter">${slf.letter}</strong></p>
+            ${isFinished ? '<p class="slf-winner-banner">🏆 Gewinner: <strong id="slf-winner-name"></strong></p>' : ''}
         </div>
-        <div class="word-game-grid">
-            ${slf.categories.map(category => `
-                <div class="word-game-field">${category}<strong>${slf.answers[category] || '—'}</strong></div>
-            `).join('')}
+        <div class="slf-player-chips">
+            ${slf.playerIds.map(id => `<span class="slf-player-chip"><i></i><strong id="slf-result-player-${id}"></strong></span>`).join('')}
         </div>
-        <button onclick="startSlfRound()" class="btn-primary-lg">Neue Runde</button>
-        <button onclick="goHome()" class="btn-secondary">Zur Spielauswahl</button>`;
-    refreshAllUI();
+        ${isFinished ? '<section class="slf-ranking"><h3>Rangliste</h3><ol id="slf-ranking-list" class="slf-ranking-list"></ol></section>' : ''}
+        <div id="slf-result-grid" class="slf-category-grid slf-answer-grid"></div>
+        <div class="slf-actions">
+            ${isFinished ? '<button onclick="goHome()" class="btn-primary-lg">Zur Spielauswahl</button>' : `<button onclick="startSlfRound()" class="btn-primary-lg">Runde ${slf.round + 1} starten</button><button onclick="goHome()" class="btn-secondary">Zur Spielauswahl</button>`}
+        </div>`;
+    slf.playerIds.forEach(id => {
+        document.getElementById(`slf-result-player-${id}`).textContent =
+            `${slf.playerNames[id] || `Spieler ${id}`}: +${roundScores[id]} · Gesamt ${totals[id]}`;
+    });
+
+    if (isFinished) {
+        const winners = rankingRows.filter(({ rank }) => rank === 1)
+            .map(({ id }) => slf.playerNames[id] || `Spieler ${id}`);
+        document.getElementById('slf-winner-name').textContent = winners.join(' · ');
+        const rankingList = document.getElementById('slf-ranking-list');
+        rankingRows.forEach(({ id, rank }) => {
+            const row = document.createElement('li');
+            row.className = 'slf-ranking-item';
+            const place = document.createElement('strong');
+            place.textContent = `${rank}.`;
+            const name = document.createElement('span');
+            name.textContent = slf.playerNames[id] || `Spieler ${id}`;
+            const points = document.createElement('b');
+            points.textContent = `${totals[id]} Punkte`;
+            row.append(place, name, points);
+            rankingList.appendChild(row);
+        });
+    }
+
+    const resultGrid = document.getElementById('slf-result-grid');
+    resultRows.forEach(({ category, answers, duplicatePlayers }) => {
+        const card = document.createElement('div');
+        card.className = 'slf-category-card slf-result-card';
+        const label = document.createElement('span');
+        label.textContent = category;
+        card.appendChild(label);
+        slf.playerIds.forEach(id => {
+            const answerRow = document.createElement('div');
+            answerRow.className = 'slf-result-answer';
+            const name = document.createElement('span');
+            name.textContent = slf.playerNames[id] || `Spieler ${id}`;
+            const value = document.createElement('strong');
+            value.textContent = answers[id].value || '—';
+            const points = document.createElement('small');
+            points.textContent = !answers[id].valid ? '0 Punkte'
+                : duplicatePlayers.has(id) ? '0 Punkte · gleiche Antwort'
+                    : '1 Punkt';
+            answerRow.append(name, value, points);
+            card.appendChild(answerRow);
+        });
+        resultGrid.appendChild(card);
+    });
 }
 
 canvas.addEventListener('pointerdown', (e) => {
