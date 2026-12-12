@@ -983,6 +983,7 @@ let onlineSyncTimer = null;
 let lastOnlineVersion = 0;
 const online = {
     active: false,
+    isHost: false,
     roomCode: null,
     mySeat: 0
 };
@@ -1423,7 +1424,7 @@ async function syncOnlineStateNow() {
             return;
         }
         if (!data) {
-            showOnlineError('Der Raum wurde nicht gefunden.');
+            goHome({ roomEnded: true, roomAlreadyMissing: true });
             return;
         }
         if (data.version > lastOnlineVersion && data.state) {
@@ -1475,6 +1476,7 @@ async function createOnlineRoom() {
 
     lastOnlineVersion = data.version;
     online.active = true;
+    online.isHost = true;
     online.roomCode = roomCode;
     online.mySeat = mySeat;
     startOnlineSync();
@@ -1517,6 +1519,7 @@ async function joinOnlineRoom() {
         return;
     }
 
+    online.isHost = false;
     if (data.state.gameType === 'uno') {
         const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
         if (occupiedSeats.includes(mySeat)) {
@@ -1650,6 +1653,20 @@ document.addEventListener('visibilitychange', () => {
         requestScreenWakeLock();
         if (online.active) syncOnlineStateNow();
     }
+});
+
+window.addEventListener('pagehide', () => {
+    if (!online.active || !online.isHost || !online.roomCode) return;
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/delete_madn_game`, {
+        method: 'POST',
+        headers: {
+            apikey: SUPABASE_PUBLISHABLE_KEY,
+            Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ p_room_code: online.roomCode }),
+        keepalive: true
+    }).catch(error => console.error('Der Online-Raum konnte beim Verlassen nicht gelöscht werden:', error));
 });
 
 // --- 3. NAVIGATION, MODALS & REGELTEXTE ---
@@ -1964,7 +1981,24 @@ const slf = {
     categories: SLF_CATEGORY_PACKS.classic.categories
 };
 
-function goHome() {
+async function goHome({ roomEnded = false, roomAlreadyMissing = false } = {}) {
+    const roomCode = online.roomCode;
+    const shouldDeleteRoom = online.active && online.isHost && roomCode && !roomAlreadyMissing;
+    online.active = false;
+    online.isHost = false;
+
+    if (shouldDeleteRoom && sbClient) {
+        try {
+            const { error } = await sbClient.rpc('delete_madn_game', {
+                p_room_code: roomCode
+            });
+            if (error) throw error;
+        } catch (error) {
+            console.error('Der Online-Raum konnte nicht gelöscht werden:', error);
+            alert('Der Online-Raum konnte nicht aus Supabase gelöscht werden. Andere Spieler werden möglicherweise nicht automatisch zur Startseite geleitet.');
+        }
+    }
+
     const gameView = document.getElementById('game-view');
     if (document.fullscreenElement === gameView && document.exitFullscreen) {
         document.exitFullscreen().catch(error => console.error('Vollbild konnte nicht beendet werden:', error));
@@ -1978,7 +2012,6 @@ function goHome() {
     slf.draftAnswers = {};
     slf.renderKey = null;
     slf.startPending = false;
-    online.active = false;
     online.roomCode = null;
     lastOnlineVersion = 0;
     hub.view = 'HOME';
@@ -1999,6 +2032,11 @@ function goHome() {
     document.getElementById('mode-badge').className = 'mode-badge';
     document.getElementById('word-game-panel').classList.add('hidden');
     document.getElementById('gameCanvas').classList.remove('hidden');
+    if (roomEnded) {
+        document.getElementById('header-sub').textContent = 'Der Gastgeber hat den Raum verlassen. Du bist wieder auf der Startseite.';
+    } else {
+        document.getElementById('header-sub').textContent = 'Dein digitaler Spieltisch • Lokal, KI & Multiplayer';
+    }
 }
 
 function enterGameView() {
@@ -4121,6 +4159,7 @@ function startLocalGame() {
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = null;
     online.active = false;
+    online.isHost = false;
     online.roomCode = null;
     lastOnlineVersion = 0;
 
