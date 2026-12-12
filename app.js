@@ -1234,6 +1234,12 @@ function applyRemotePayload(payload) {
     } else if (payload.gameType === 'slf') {
         applySlfRemote(payload);
     }
+    if (['madn', 'muehle', 'dame'].includes(payload.gameType)) {
+        refreshAllUI();
+        if (payload.gameType === 'madn') renderMadnBoard();
+        else if (payload.gameType === 'muehle') renderMuehleBoard();
+        else renderDameBoard();
+    }
     syncUnoLobbyPanel();
 }
 
