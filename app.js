@@ -1063,6 +1063,7 @@ let sbClient = null;
 let onlineSyncTimer = null;
 let lastOnlineVersion = 0;
 let onlineStartPending = false;
+let onlineRoomLookupVersion = 0;
 const online = {
     active: false,
     isHost: false,
@@ -1634,6 +1635,11 @@ async function createOnlineRoom() {
     }
 
     if (error || !data || !data.version) {
+        if (error && error.message.includes('An open room already exists for this game')) {
+            msg.textContent = 'Für dieses Spiel gibt es bereits einen offenen Raum.';
+            await refreshOnlineRoomAvailability();
+            return;
+        }
         msg.textContent = error ? `Fehler: ${error.message}` : 'Der Raum konnte nicht angelegt werden.';
         return;
     }
@@ -2336,6 +2342,7 @@ function toggleLocalNameField(playerId, role) {
 }
 
 function openGameSetup(gameType, tab = 'local') {
+    onlineRoomLookupVersion++;
     hub.setupGameType = gameType;
     const info = GAME_INFO[gameType];
     const onlineOnly = gameType === 'slf';
@@ -2351,6 +2358,12 @@ function openGameSetup(gameType, tab = 'local') {
         : 'Wähle Lokal/KI oder erstelle bzw. betrete einen Supabase-Raum.';
     document.getElementById('setup-error').classList.add('hidden');
     document.getElementById('online-status-msg').textContent = '';
+    document.getElementById('online-room-discovery').classList.add('hidden');
+    document.getElementById('online-join-code').value = '';
+    document.getElementById('online-join-code').readOnly = false;
+    document.getElementById('btn-online-create').classList.remove('hidden');
+    document.getElementById('btn-online-create').disabled = false;
+    document.getElementById('btn-online-join').disabled = false;
     const gameMigrationNote = ['romme', 'maumau'].includes(gameType)
         ? 'Für bestehende Supabase-Installationen: Führe CardGamesOnlineMigration.sql nach UnoShortRoomCodesMigration.sql aus. Karten sind nicht vor technischer Einsicht geschützt.'
         : gameType === 'uno'
@@ -2363,6 +2376,7 @@ function openGameSetup(gameType, tab = 'local') {
             : '';
     document.getElementById('online-setup-note').textContent = [
         'Für automatische Spielerzuweisung muss OnlinePlayerAssignmentMigration.sql in Supabase ausgeführt sein.',
+        'Für die Erkennung und Begrenzung offener Räume muss SingleOpenOnlineRoomMigration.sql ausgeführt sein.',
         gameMigrationNote
     ].filter(Boolean).join(' ');
 
@@ -2532,6 +2546,80 @@ function switchSetupTab(tab) {
     document.getElementById('setup-tab-online').classList.toggle('hidden', isLocal);
     document.getElementById('tab-btn-local').classList.toggle('active', isLocal);
     document.getElementById('tab-btn-online').classList.toggle('active', !isLocal);
+    if (isLocal) onlineRoomLookupVersion++;
+    else refreshOnlineRoomAvailability();
+}
+
+async function refreshOnlineRoomAvailability() {
+    const requestVersion = ++onlineRoomLookupVersion;
+    const gameType = hub.setupGameType;
+    const message = document.getElementById('online-status-msg');
+    const discovery = document.getElementById('online-room-discovery');
+    const createButton = document.getElementById('btn-online-create');
+    const joinCode = document.getElementById('online-join-code');
+    const joinButton = document.getElementById('btn-online-join');
+
+    const showCreateOptions = () => {
+        discovery.classList.add('hidden');
+        createButton.classList.remove('hidden');
+        createButton.disabled = false;
+        joinButton.disabled = false;
+    };
+
+    discovery.textContent = 'Suche offenen Warteraum ...';
+    discovery.classList.remove('hidden');
+    createButton.classList.add('hidden');
+    createButton.disabled = true;
+    joinCode.value = '';
+    joinCode.readOnly = false;
+    joinButton.disabled = true;
+    message.textContent = '';
+
+    if (!initSupabase()) {
+        showCreateOptions();
+        message.textContent = 'Supabase konnte nicht geladen werden. Bitte prüfe deine Internetverbindung.';
+        return;
+    }
+
+    try {
+        const { data, error } = await sbClient.rpc('find_open_online_room', {
+            p_game_type: gameType
+        });
+        if (requestVersion !== onlineRoomLookupVersion || gameType !== hub.setupGameType) return;
+        if (error) {
+            showCreateOptions();
+            message.textContent = `Offener Raum konnte nicht gesucht werden: ${error.message}`;
+            return;
+        }
+        message.textContent = '';
+        if (!data) {
+            showCreateOptions();
+            return;
+        }
+
+        const roomCode = typeof data.room_code === 'string' ? data.room_code : '';
+        const playerCount = Number(data.player_count);
+        const maxPlayers = Number(data.max_players);
+        if (!isValidRoomCode(roomCode) || !Number.isInteger(playerCount)
+            || !Number.isInteger(maxPlayers) || playerCount < 1 || maxPlayers < 2) {
+            showCreateOptions();
+            message.textContent = 'Supabase hat ungültige Raumdaten zurückgegeben.';
+            return;
+        }
+
+        joinCode.value = roomCode;
+        joinCode.readOnly = true;
+        createButton.classList.add('hidden');
+        discovery.textContent = playerCount >= maxPlayers
+            ? `Der Warteraum ist voll (${playerCount}/${maxPlayers}). Raum-Code: ${formatRoomCode(roomCode)}`
+            : `Offener Warteraum (${playerCount}/${maxPlayers} Spieler). Raum-Code: ${formatRoomCode(roomCode)}`;
+        discovery.classList.remove('hidden');
+        joinButton.disabled = playerCount >= maxPlayers;
+    } catch (error) {
+        if (requestVersion !== onlineRoomLookupVersion) return;
+        showCreateOptions();
+        message.textContent = `Offener Raum konnte nicht gesucht werden: ${error.message || String(error)}`;
+    }
 }
 
 function openCurrentRulesModal() {

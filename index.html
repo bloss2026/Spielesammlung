@@ -66,7 +66,7 @@
                     <h2 id="home-hero-title">Der nächste Spieleabend beginnt hier.</h2>
                     <p class="home-hero-desc">Brettspiel-Klassiker, Kartenspiele und schnelle Runden – such dir deinen Favoriten aus.</p>
                     <div class="home-hero-actions">
-                        <span class="home-hero-note">8 Spiele <span aria-hidden="true">·</span> Lokal, KI & Online</span>
+                        <span class="home-hero-note">7 Spiele <span aria-hidden="true">·</span> Lokal, KI & Online</span>
                     </div>
                 </div>
                 <div class="home-hero-art" aria-hidden="true">
@@ -89,7 +89,7 @@
                     <p class="game-list-eyebrow">DAS SPIELREGAL</p>
                     <h2>Wähle dein Spiel</h2>
                 </div>
-                <span id="collection-count" class="collection-count" aria-live="polite">8 Spiele</span>
+                <span id="collection-count" class="collection-count" aria-live="polite">7 Spiele</span>
             </div>
 
             <div class="home-controls">
@@ -187,24 +187,6 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'tic')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <article class="game-card" data-game-id="connect4" data-game-category="board">
-                    <button class="game-card-select" type="button" aria-label="Vier gewinnt auswählen" onclick="openGameSetup('connect4', 'local')"></button>
-                    <div class="game-card-content">
-                        <div class="game-card-top">
-                            <div class="game-emoji-box">🔴</div>
-                            <div style="min-width:0">
-                                <h2 class="game-card-title font-game">Vier gewinnt</h2>
-                                <div class="game-card-meta">2 Spieler • 7×6 Spielfeld</div>
-                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
-                            </div>
-                        </div>
-                        <p class="game-card-desc" style="margin-top:6px">
-                            Lass deine Spielsteine fallen und verbinde als Erste:r vier in einer Reihe.
-                        </p>
-                    </div>
-                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'connect4')"><span aria-hidden="true">☆</span></button>
-                </article>
-
                 <article class="game-card" data-game-id="kniffel" data-game-category="board">
                     <button class="game-card-select" type="button" aria-label="Kniffel auswählen" onclick="openGameSetup('kniffel', 'local')"></button>
                     <div class="game-card-content">
@@ -223,7 +205,7 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'kniffel')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <!-- 7. UNO -->
+                <!-- 6. UNO -->
                 <article class="game-card" data-game-id="uno" data-game-category="cards">
                     <button class="game-card-select" type="button" aria-label="UNO auswählen" onclick="openGameSetup('uno', 'local')"></button>
                     <div class="game-card-content">
@@ -242,7 +224,7 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'uno')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <!-- 8. Stadt-Land-Fluss -->
+                <!-- 7. Stadt-Land-Fluss -->
                 <article class="game-card" data-game-id="slf" data-game-category="word">
                     <button class="game-card-select" type="button" aria-label="Stadt-Land-Fluss auswählen" onclick="openGameSetup('slf', 'local')"></button>
                     <div class="game-card-content">
@@ -450,13 +432,14 @@
                     </label>
                     <p id="online-setup-note" class="online-setup-note"></p>
 
-                    <button onclick="createOnlineRoom()" class="btn-online-create font-game">
+                    <button id="btn-online-create" onclick="createOnlineRoom()" class="btn-online-create font-game">
                         🚀 Neuen Raum erstellen
                     </button>
 
+                    <p id="online-room-discovery" class="online-status-msg hidden" aria-live="polite"></p>
                     <div class="join-row">
                         <input id="online-join-code" type="text" maxlength="24" autocomplete="off" placeholder="8-stelliger Raum-Code" class="ui-input">
-                        <button onclick="joinOnlineRoom()" class="btn-secondary">Beitreten</button>
+                        <button id="btn-online-join" onclick="joinOnlineRoom()" class="btn-secondary">Beitreten</button>
                     </div>
 
                     <p id="online-status-msg" class="online-status-msg"></p>
