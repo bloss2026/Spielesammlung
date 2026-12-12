@@ -22,11 +22,12 @@
         const raycaster = new THREE.Raycaster();
         const pointer = new THREE.Vector2();
 
-        scene.add(new THREE.HemisphereLight(0xfff0d2, 0x293526, 2.0));
-        const sunlight = new THREE.DirectionalLight(0xfff5df, 3.2);
-        sunlight.position.set(-7, 12, 8);
+        scene.add(new THREE.HemisphereLight(0xfff0d2, 0x293526, 1.65));
+        const sunlight = new THREE.DirectionalLight(0xfff5df, 2.6);
+        sunlight.position.set(-5, 16, 6);
         sunlight.castShadow = true;
         sunlight.shadow.mapSize.set(1024, 1024);
+        sunlight.shadow.radius = 4;
         sunlight.shadow.camera.left = -7;
         sunlight.shadow.camera.right = 7;
         sunlight.shadow.camera.top = 7;
@@ -42,6 +43,10 @@
         const wood = makeMaterial('#754820');
         const woodTop = makeMaterial('#c29162');
         const railWood = makeMaterial('#8b5a2b');
+        const madnFelt = makeMaterial('#20483a', { roughness: 0.96 });
+        const boardInlay = makeMaterial('#d9b675', { roughness: 0.5, metalness: 0.12 });
+        const medallionBase = makeMaterial('#744a20', { roughness: 0.48, metalness: 0.16 });
+        const medallionTop = makeMaterial('#e6c77e', { roughness: 0.36, metalness: 0.24 });
         const trackMaterial = makeMaterial('#f5eddf');
         const seatMaterials = playerDefs.map(def => ({
             home: makeMaterial(def.dark),
@@ -70,7 +75,11 @@
         const board = new THREE.Group();
         scene.add(board);
         addBox(board, 0, -0.28, 0, 9.25, 0.56, 9.25, wood);
-        addBox(board, 0, 0.015, 0, 8.72, 0.06, 8.72, woodTop);
+        addBox(board, 0, 0.015, 0, 8.72, 0.06, 8.72, madnFelt);
+        addBox(board, 0, 0.062, -4.27, 8.52, 0.025, 0.025, boardInlay);
+        addBox(board, 0, 0.062, 4.27, 8.52, 0.025, 0.025, boardInlay);
+        addBox(board, -4.27, 0.062, 0, 0.025, 0.025, 8.52, boardInlay);
+        addBox(board, 4.27, 0.062, 0, 0.025, 0.025, 8.52, boardInlay);
         addBox(board, 0, 0.06, -4.43, 9.3, 0.13, 0.18, railWood);
         addBox(board, 0, 0.06, 4.43, 9.3, 0.13, 0.18, railWood);
         addBox(board, -4.43, 0.06, 0, 0.18, 0.13, 9.3, railWood);
@@ -90,18 +99,26 @@
                 return { x: sum.x + world.x / 4, z: sum.z + world.z / 4 };
             }, { x: 0, z: 0 });
             addBox(board, houseCenter.x, 0.065, houseCenter.z, 1.65, 0.08, 1.65, materials.home);
+            const frameOffset = 0.82;
+            const frameWidth = 1.65;
+            [
+                addBox(board, houseCenter.x, 0.12, houseCenter.z - frameOffset, frameWidth, 0.025, 0.025, boardInlay),
+                addBox(board, houseCenter.x, 0.12, houseCenter.z + frameOffset, frameWidth, 0.025, 0.025, boardInlay),
+                addBox(board, houseCenter.x - frameOffset, 0.12, houseCenter.z, 0.025, 0.025, frameWidth, boardInlay),
+                addBox(board, houseCenter.x + frameOffset, 0.12, houseCenter.z, 0.025, 0.025, frameWidth, boardInlay)
+            ].forEach(frame => { frame.castShadow = false; });
             def.houseCoords.forEach(point => {
                 const world = gridToWorld(point);
                 const socket = new THREE.Mesh(homeSocketGeometry, materials.tile);
                 socket.position.set(world.x, 0.13, world.z);
-                socket.castShadow = true;
+                socket.castShadow = false;
                 board.add(socket);
             });
             def.goalCoords.forEach(point => {
                 const world = gridToWorld(point);
                 const tile = new THREE.Mesh(goalTileGeometry, materials.tile);
                 tile.position.set(world.x, 0.1, world.z);
-                tile.castShadow = true;
+                tile.castShadow = false;
                 tile.receiveShadow = true;
                 board.add(tile);
             });
@@ -112,20 +129,20 @@
             const start = playerDefs.find(def => def.startOffset === index);
             const base = new THREE.Mesh(trackBaseGeometry, wood);
             base.position.set(world.x, 0.06, world.z);
-            base.castShadow = true;
+            base.castShadow = false;
             board.add(base);
             const top = new THREE.Mesh(trackTopGeometry, start ? seatMaterials[start.id].tile : trackMaterial);
             top.position.set(world.x, 0.17, world.z);
-            top.castShadow = true;
+            top.castShadow = false;
             top.receiveShadow = true;
             board.add(top);
         });
 
         const centerWedges = [
             { color: playerDefs[0].color, points: [[-0.8, -0.4], [-0.8, 0.4], [0, 0]] },
-            { color: playerDefs[1].color, points: [[-0.4, -0.8], [0.4, -0.8], [0, 0]] },
+            { color: playerDefs[1].color, points: [[0.4, -0.8], [-0.4, -0.8], [0, 0]] },
             { color: playerDefs[2].color, points: [[0.8, 0.4], [0.8, -0.4], [0, 0]] },
-            { color: playerDefs[3].color, points: [[0.4, 0.8], [-0.4, 0.8], [0, 0]] }
+            { color: playerDefs[3].color, points: [[-0.4, 0.8], [0.4, 0.8], [0, 0]] }
         ];
         centerWedges.forEach(wedge => {
             const geometry = new THREE.BufferGeometry();
@@ -136,6 +153,22 @@
             triangle.receiveShadow = true;
             board.add(triangle);
         });
+        const medallion = new THREE.Mesh(
+            cylinderGeometry(0.27, 0.27, 0.075, 40),
+            medallionBase
+        );
+        medallion.position.y = 0.17;
+        medallion.castShadow = true;
+        medallion.receiveShadow = true;
+        board.add(medallion);
+        const medallionFace = new THREE.Mesh(
+            cylinderGeometry(0.225, 0.225, 0.035, 40),
+            medallionTop
+        );
+        medallionFace.position.y = 0.22;
+        medallionFace.castShadow = true;
+        medallionFace.receiveShadow = true;
+        board.add(medallionFace);
 
         const pawnBaseGeometry = new THREE.CylinderGeometry(0.24, 0.26, 0.16, 24);
         const pawnBodyGeometry = new THREE.CylinderGeometry(0.115, 0.2, 0.34, 24);
@@ -153,7 +186,7 @@
                 const group = new THREE.Group();
                 group.userData.pick = null;
                 const shadow = new THREE.Mesh(pawnShadowGeometry, new THREE.MeshBasicMaterial({
-                    color: '#000000', transparent: true, opacity: 0.24, depthWrite: false
+                    color: '#000000', transparent: true, opacity: 0.15, depthWrite: false
                 }));
                 shadow.rotation.x = -Math.PI / 2;
                 shadow.position.y = 0.018;
@@ -168,7 +201,7 @@
                 const head = new THREE.Mesh(pawnHeadGeometry, materials.pawnLight);
                 head.position.y = 0.72;
                 [base, body, collar, head].forEach(mesh => {
-                    mesh.castShadow = true;
+                    mesh.castShadow = false;
                     mesh.receiveShadow = true;
                     group.add(mesh);
                 });

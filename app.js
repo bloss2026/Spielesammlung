@@ -2835,56 +2835,80 @@ function renderMadnBoard() {
     const { size, cell } = metrics;
     ctx.clearRect(0, 0, size, size);
 
+    const surfaceInset = metrics.pad * 0.45;
     ctx.save();
-    ctx.strokeStyle = 'rgba(67, 36, 12, 0.65)';
-    ctx.lineWidth = Math.max(2.5, cell * 0.08);
-    ctx.beginPath();
-    TRACK_COORDS.forEach((pt, i) => {
-        const p = madnGridToPx(pt.x, pt.y);
-        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
-    });
-    ctx.closePath();
+    traceMadnRoundedRect(ctx, surfaceInset, surfaceInset, size - surfaceInset * 2, size - surfaceInset * 2, cell * 0.28);
+    const surface = ctx.createLinearGradient(surfaceInset, surfaceInset, size - surfaceInset, size - surfaceInset);
+    surface.addColorStop(0, '#285744');
+    surface.addColorStop(1, '#12372e');
+    ctx.fillStyle = surface;
+    ctx.shadowColor = 'rgba(24, 12, 4, 0.35)';
+    ctx.shadowBlur = cell * 0.18;
+    ctx.shadowOffsetY = cell * 0.07;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = Math.max(1.5, cell * 0.045);
+    ctx.strokeStyle = 'rgba(246, 216, 160, 0.72)';
+    ctx.stroke();
+    traceMadnRoundedRect(ctx, surfaceInset + cell * 0.11, surfaceInset + cell * 0.11,
+        size - (surfaceInset + cell * 0.11) * 2, size - (surfaceInset + cell * 0.11) * 2, cell * 0.2);
+    ctx.lineWidth = Math.max(1, cell * 0.018);
+    ctx.strokeStyle = 'rgba(255, 239, 201, 0.2)';
     ctx.stroke();
     ctx.restore();
 
-    MADN_DEFS.forEach(def => {
-        const ePx = madnGridToPx(TRACK_COORDS[(def.startOffset + 39) % 40].x, TRACK_COORDS[(def.startOffset + 39) % 40].y);
-        const g0 = madnGridToPx(def.goalCoords[0].x, def.goalCoords[0].y);
-        const g3 = madnGridToPx(def.goalCoords[3].x, def.goalCoords[3].y);
-        ctx.save();
-        ctx.strokeStyle = def.color;
-        ctx.globalAlpha = 0.65;
-        ctx.lineWidth = Math.max(2.5, cell * 0.085);
-        ctx.beginPath(); ctx.moveTo(ePx.x, ePx.y); ctx.lineTo(g0.x, g0.y); ctx.lineTo(g3.x, g3.y); ctx.stroke();
-        ctx.restore();
-    });
+    MADN_DEFS.forEach(def => drawMadnHomeArea(def));
 
-    const r = cell * 0.34;
-    TRACK_COORDS.forEach((pt, idx) => {
-        const p = madnGridToPx(pt.x, pt.y);
-        const startDef = MADN_DEFS.find(d => d.startOffset === idx);
-        drawHole(p.x, p.y, r, startDef ? startDef.color : '#fdf8ef', startDef ? startDef.dark : '#5c3718', startDef ? 'A' : null);
+    TRACK_COORDS.forEach((point, index) => {
+        const center = madnGridToPx(point.x, point.y);
+        const startDef = MADN_DEFS.find(def => def.startOffset === index);
+        drawMadnTile(center.x, center.y, cell * 0.82,
+            startDef ? startDef.light : '#fff8e9',
+            startDef ? startDef.color : '#e8d7ba',
+            startDef ? startDef.dark : '#907750');
+        if (startDef) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(center.x, center.y, cell * 0.105, 0, Math.PI * 2);
+            ctx.fillStyle = '#fff8e9';
+            ctx.globalAlpha = 0.9;
+            ctx.fill();
+            ctx.restore();
+        }
     });
 
     MADN_DEFS.forEach(def => {
         def.houseCoords.forEach(pt => {
             const p = madnGridToPx(pt.x, pt.y);
-            drawHole(p.x, p.y, r, def.color, def.dark, null);
+            drawHole(p.x, p.y, cell * 0.31, def.color, def.dark, null);
         });
         def.goalCoords.forEach((pt, i) => {
             const p = madnGridToPx(pt.x, pt.y);
-            drawHole(p.x, p.y, cell * 0.3, def.color, def.dark, String(i + 1));
+            drawMadnTile(p.x, p.y, cell * 0.82, def.light, def.color, def.dark);
+            ctx.save();
+            ctx.fillStyle = def.dark;
+            ctx.font = `800 ${Math.round(cell * 0.25)}px system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(i + 1), p.x, p.y + cell * 0.01);
+            ctx.restore();
         });
     });
+
+    drawMadnCenter();
 
     if (madn.phase === 'SELECT_PIECE') {
         madn.validMoves.forEach(m => {
             const g = getMadnPieceGrid(m.playerId, m.toProgress, m.pieceId);
             const p = madnGridToPx(g.x, g.y);
             ctx.save();
-            ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
-            ctx.strokeStyle = m.captured ? '#ef4444' : '#fef08a';
-            ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]); ctx.stroke();
+            ctx.beginPath(); ctx.arc(p.x, p.y, cell * 0.4, 0, Math.PI * 2);
+            ctx.strokeStyle = m.captured ? '#ff5b50' : '#fff2a8';
+            ctx.lineWidth = Math.max(2, cell * 0.055);
+            ctx.setLineDash([cell * 0.14, cell * 0.09]);
+            ctx.shadowColor = ctx.strokeStyle;
+            ctx.shadowBlur = cell * 0.12;
+            ctx.stroke();
             ctx.restore();
         });
     }
@@ -2905,6 +2929,100 @@ function renderMadnBoard() {
     drawParticles();
 }
 
+function traceMadnRoundedRect(context, x, y, width, height, radius) {
+    const r = Math.min(radius, width / 2, height / 2);
+    context.beginPath();
+    context.moveTo(x + r, y);
+    context.arcTo(x + width, y, x + width, y + height, r);
+    context.arcTo(x + width, y + height, x, y + height, r);
+    context.arcTo(x, y + height, x, y, r);
+    context.arcTo(x, y, x + width, y, r);
+    context.closePath();
+}
+
+function drawMadnHomeArea(def) {
+    const xs = def.houseCoords.map(point => point.x);
+    const ys = def.houseCoords.map(point => point.y);
+    const side = metrics.cell * 1.86;
+    const x = metrics.pad + Math.min(...xs) * metrics.cell - metrics.cell * 0.43;
+    const y = metrics.pad + Math.min(...ys) * metrics.cell - metrics.cell * 0.43;
+    ctx.save();
+    traceMadnRoundedRect(ctx, x, y, side, side, metrics.cell * 0.2);
+    ctx.fillStyle = def.color;
+    ctx.globalAlpha = 0.19;
+    ctx.fill();
+    ctx.globalAlpha = 0.76;
+    ctx.lineWidth = Math.max(1.5, metrics.cell * 0.035);
+    ctx.strokeStyle = def.light;
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawMadnTile(centerX, centerY, side, light, dark, stroke) {
+    const x = centerX - side / 2;
+    const y = centerY - side / 2;
+    const radius = side * 0.17;
+    ctx.save();
+    traceMadnRoundedRect(ctx, x, y, side, side, radius);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+    ctx.shadowBlur = metrics.cell * 0.07;
+    ctx.shadowOffsetY = metrics.cell * 0.045;
+    const gradient = ctx.createLinearGradient(x, y, x, y + side);
+    gradient.addColorStop(0, light);
+    gradient.addColorStop(1, dark);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = Math.max(1.2, metrics.cell * 0.028);
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+    traceMadnRoundedRect(ctx, x + side * 0.08, y + side * 0.07, side * 0.84, side * 0.84, radius * 0.65);
+    ctx.lineWidth = Math.max(0.8, metrics.cell * 0.014);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawMadnCenter() {
+    const center = madnGridToPx(5, 5);
+    const half = metrics.cell * 0.48;
+    const sectors = [
+        { color: MADN_DEFS[0].color, points: [[-half, -half], [-half, half]] },
+        { color: MADN_DEFS[1].color, points: [[-half, -half], [half, -half]] },
+        { color: MADN_DEFS[2].color, points: [[half, -half], [half, half]] },
+        { color: MADN_DEFS[3].color, points: [[-half, half], [half, half]] }
+    ];
+    ctx.save();
+    sectors.forEach(sector => {
+        ctx.beginPath();
+        ctx.moveTo(center.x + sector.points[0][0], center.y + sector.points[0][1]);
+        ctx.lineTo(center.x + sector.points[1][0], center.y + sector.points[1][1]);
+        ctx.lineTo(center.x, center.y);
+        ctx.closePath();
+        ctx.fillStyle = sector.color;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.2, metrics.cell * 0.025);
+        ctx.strokeStyle = 'rgba(255, 248, 231, 0.82)';
+        ctx.stroke();
+    });
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, metrics.cell * 0.16, 0, Math.PI * 2);
+    const medallion = ctx.createRadialGradient(
+        center.x - metrics.cell * 0.05, center.y - metrics.cell * 0.05, metrics.cell * 0.02,
+        center.x, center.y, metrics.cell * 0.16
+    );
+    medallion.addColorStop(0, '#fff3c4');
+    medallion.addColorStop(1, '#bc8a42');
+    ctx.fillStyle = medallion;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, metrics.cell * 0.04);
+    ctx.strokeStyle = '#71491f';
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+}
+
 function drawHole(x, y, r, fill, stroke, label) {
     ctx.save();
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -2923,17 +3041,22 @@ function drawPawn(x, y, r, def, selectable) {
     ctx.save();
     if (selectable) {
         ctx.beginPath(); ctx.arc(x, y, r + 5, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(254, 240, 138, 0.36)'; ctx.fill();
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.3)'; ctx.fill();
+        ctx.strokeStyle = '#fff8d5'; ctx.lineWidth = 2; ctx.stroke();
     }
     ctx.beginPath(); ctx.ellipse(x, y + r * 0.4, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.34)'; ctx.fill();
 
-    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-    g.addColorStop(0, def.light); g.addColorStop(0.55, def.color); g.addColorStop(1, def.dark);
+    const g = ctx.createRadialGradient(x - r * 0.34, y - r * 0.38, r * 0.08, x, y, r);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.24, def.light); g.addColorStop(0.76, def.color); g.addColorStop(1, def.dark);
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = g; ctx.fill();
-    ctx.lineWidth = 1.6; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, r * 0.12); ctx.strokeStyle = def.dark; ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(x - r * 0.1, y - r * 0.36, r * 0.38, r * 0.16, -0.5, Math.PI * 1.05, Math.PI * 1.9);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = Math.max(1.2, r * 0.09);
+    ctx.stroke();
     ctx.restore();
 }
 
