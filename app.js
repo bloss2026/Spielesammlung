@@ -226,7 +226,10 @@
             uno: 'UNO',
             romme: 'Rommé',
             maumau: 'Mau-Mau',
-            slf: 'Stadt-Land-Fluss'
+            slf: 'Stadt-Land-Fluss',
+            connect4: 'Vier gewinnt',
+            kniffel: 'Kniffel',
+            battleship: 'Schiffe versenken'
         };
         let game;
         let maxPlayers;
@@ -276,6 +279,18 @@
                 }))
             };
             maxPlayers = 6;
+        } else if (gameType === 'connect4' || gameType === 'kniffel' || gameType === 'battleship') {
+            const state = gameType === 'connect4' ? connect4 : gameType === 'kniffel' ? kniffel : battleship;
+            game = {
+                started: state.started,
+                hostSeat: state.hostSeat,
+                players: state.playerIds.map(id => ({
+                    id,
+                    name: state.playerNames[id],
+                    seat: id
+                }))
+            };
+            maxPlayers = gameType === 'kniffel' ? 4 : 2;
         }
 
         const showLobby = online.active && game && !game.started;
@@ -298,7 +313,10 @@
             uno: '🃏 Partie starten',
             romme: '🂡 Partie starten',
             maumau: '🎴 Partie starten',
-            slf: '🌍 Spiel mit 6 Runden starten'
+            slf: '🌍 Spiel mit 6 Runden starten',
+            connect4: '🔴 Partie starten',
+            kniffel: '🎲 Partie starten',
+            battleship: '🚢 Partie starten'
         }[gameType];
         const isHost = online.mySeat === game.hostSeat;
         const themeHint = gameType === 'slf'
@@ -1109,6 +1127,45 @@ function showOnlineError(message) {
 }
 
 function buildStatePayload() {
+    if (hub.gameType === 'connect4') {
+        return {
+            gameType: 'connect4',
+            playerIds: connect4.playerIds,
+            playerNames: connect4.playerNames,
+            roles: connect4.roles,
+            board: connect4.board,
+            turn: connect4.turn,
+            started: connect4.started,
+            hostSeat: connect4.hostSeat,
+            winner: connect4.winner
+        };
+    }
+    if (hub.gameType === 'kniffel') {
+        return {
+            gameType: 'kniffel',
+            playerIds: kniffel.playerIds,
+            playerNames: kniffel.playerNames,
+            scoresByPlayer: kniffel.scoresByPlayer,
+            turn: kniffel.turn,
+            dice: kniffel.dice,
+            held: kniffel.held,
+            rollsLeft: kniffel.rollsLeft,
+            started: kniffel.started,
+            hostSeat: kniffel.hostSeat,
+            winner: kniffel.winner
+        };
+    }
+    if (hub.gameType === 'battleship') {
+        return {
+            gameType: 'battleship',
+            playerIds: battleship.playerIds,
+            playerNames: battleship.playerNames,
+            hostSeat: battleship.hostSeat,
+            started: battleship.started,
+            turn: battleship.turn,
+            winner: battleship.winner
+        };
+    }
     if (hub.gameType === 'uno') {
         return {
             gameType: 'uno',
@@ -1221,7 +1278,13 @@ function applyRemotePayload(payload) {
     hub.gameType = payload.gameType;
     enterGameView();
 
-    if (payload.gameType === 'uno') {
+    if (payload.gameType === 'connect4') {
+        applyConnect4Remote(payload);
+    } else if (payload.gameType === 'kniffel') {
+        applyKniffelRemote(payload);
+    } else if (payload.gameType === 'battleship') {
+        applyBattleshipRemote(payload);
+    } else if (payload.gameType === 'uno') {
         applyUnoRemote(payload);
     } else if (payload.gameType === 'madn') {
         applyMadnRemote(payload);
@@ -1239,6 +1302,13 @@ function applyRemotePayload(payload) {
         if (payload.gameType === 'madn') renderMadnBoard();
         else if (payload.gameType === 'muehle') renderMuehleBoard();
         else renderDameBoard();
+    }
+    if (['connect4', 'kniffel', 'battleship'].includes(payload.gameType)) {
+        refreshAllUI();
+        renderActiveBoard();
+        if (payload.gameType === 'kniffel' && kniffel.winner !== null) {
+            showVictoryModal(false);
+        }
     }
     syncUnoLobbyPanel();
 }
@@ -1478,6 +1548,7 @@ function applyUnoRemote(payload) {
 
 async function pushOnlineState() {
     if (!online.active || !sbClient || !online.roomCode || !hub.gameType) return;
+    if (hub.gameType === 'battleship') return;
     try {
         const { data, error } = await sbClient.rpc('update_madn_game', {
             p_room_code: online.roomCode,
@@ -1500,9 +1571,12 @@ async function pushOnlineState() {
 async function syncOnlineStateNow() {
     if (!online.active || !sbClient || !online.roomCode) return;
     try {
-        const { data, error } = await sbClient.rpc('get_madn_game', {
-            p_room_code: online.roomCode
-        });
+        const { data, error } = hub.gameType === 'battleship'
+            ? await sbClient.rpc('get_battleship_game', {
+                p_room_code: online.roomCode,
+                p_token: battleshipPlayerToken
+            })
+            : await sbClient.rpc('get_madn_game', { p_room_code: online.roomCode });
         if (error) {
             showOnlineError(error.message);
             return;
@@ -1544,10 +1618,16 @@ async function createOnlineRoom() {
             return;
         }
         msg.textContent = `Erstelle Raum ${formatRoomCode(roomCode)}...`;
-        const result = await sbClient.rpc('create_madn_game', {
-            p_room_code: roomCode,
-            p_state: buildStatePayload()
-        });
+        const result = gType === 'battleship'
+            ? await sbClient.rpc('create_battleship_room', {
+                p_room_code: roomCode,
+                p_name: playerName,
+                p_board: battleship.boardByPlayer[mySeat]
+            })
+            : await sbClient.rpc('create_madn_game', {
+                p_room_code: roomCode,
+                p_state: buildStatePayload()
+            });
         data = result.data;
         error = result.error;
         if (!error || error.code !== '23505') break;
@@ -1563,6 +1643,7 @@ async function createOnlineRoom() {
     online.isHost = true;
     online.roomCode = roomCode;
     online.mySeat = mySeat;
+    battleshipPlayerToken = gType === 'battleship' ? data.token : null;
     startOnlineSync();
     requestScreenWakeLock();
 
@@ -1577,6 +1658,9 @@ async function createOnlineRoom() {
     else if (gType === 'romme') renderRommeBoard();
     else if (gType === 'maumau') renderMauMauBoard();
     else if (gType === 'slf') renderSlfPanel();
+    else if (gType === 'connect4') renderConnect4Panel();
+    else if (gType === 'kniffel') renderKniffelPanel();
+    else if (gType === 'battleship') renderBattleshipPanel();
 }
 
 async function joinOnlineRoom() {
@@ -1603,10 +1687,18 @@ async function joinOnlineRoom() {
         return;
     }
 
-    const { data: joined, error: joinError } = await sbClient.rpc('join_online_game', {
-        p_room_code: roomCode,
-        p_name: playerNameInput.value.trim() || null
-    });
+    const gameType = data.state.gameType;
+    const playerName = playerNameInput.value.trim() || null;
+    const { data: joined, error: joinError } = gameType === 'battleship'
+        ? await sbClient.rpc('join_battleship_game', {
+            p_room_code: roomCode,
+            p_name: playerName,
+            p_board: createBattleshipBoard()
+        })
+        : await sbClient.rpc('join_online_game', {
+            p_room_code: roomCode,
+            p_name: playerName
+        });
     if (joinError || !joined || !joined.state || !Number.isInteger(joined.seat)) {
         msg.textContent = joinError
             ? `Beitritt fehlgeschlagen: ${joinError.message}`
@@ -1619,6 +1711,7 @@ async function joinOnlineRoom() {
     online.isHost = false;
     online.roomCode = roomCode;
     online.mySeat = mySeat;
+    battleshipPlayerToken = gameType === 'battleship' ? joined.token : null;
     lastOnlineVersion = joined.version;
     applyRemotePayload(joined.state);
     startOnlineSync();
@@ -1704,6 +1797,33 @@ const GAME_INFO = {
         rules: [
             '<p><strong>Ziel:</strong> Bringe drei eigene Zeichen in eine waagerechte, senkrechte oder diagonale Reihe.</p>',
             '<p><strong>Zug:</strong> Spieler setzen abwechselnd X oder O in ein freies Feld.</p>'
+        ]
+    },
+    connect4: {
+        title: 'Vier gewinnt',
+        icon: '🔴',
+        rules: [
+            '<p><strong>Ziel:</strong> Verbinde vier eigene Steine waagerecht, senkrecht oder diagonal.</p>',
+            '<p><strong>Zug:</strong> Wähle eine Spalte. Dein Stein fällt in das unterste freie Feld.</p>',
+            '<p><strong>Spielende:</strong> Wer zuerst vier Steine verbindet, gewinnt. Ist das Brett voll, endet die Partie unentschieden.</p>'
+        ]
+    },
+    kniffel: {
+        title: 'Kniffel',
+        icon: '🎲',
+        rules: [
+            '<p><strong>Würfeln:</strong> Du hast pro Zug bis zu drei Würfe mit fünf Würfeln. Tippe auf Würfel, die du behalten möchtest.</p>',
+            '<p><strong>Punkte:</strong> Trage nach dem Würfeln genau eine Kombination ein. Jede der 13 Kategorien darf nur einmal verwendet werden.</p>',
+            '<p><strong>Bonus:</strong> Ab 63 Punkten im oberen Block gibt es 35 Zusatzpunkte. Nach 13 Runden gewinnt die höchste Gesamtpunktzahl.</p>'
+        ]
+    },
+    battleship: {
+        title: 'Schiffe versenken',
+        icon: '🚢',
+        rules: [
+            '<p><strong>Flotte:</strong> Jeder Spieler erhält automatisch fünf Schiffe mit Längen 5, 4, 3, 3 und 2.</p>',
+            '<p><strong>Schießen:</strong> Wähle abwechselnd ein Feld im gegnerischen Raster. Treffer und Fehlschüsse werden markiert.</p>',
+            '<p><strong>Ziel:</strong> Versenke alle gegnerischen Schiffe. Die Flottenpositionen bleiben geheim.</p>'
         ]
     },
     uno: {
@@ -1887,6 +2007,60 @@ const tic = {
     roles: { 1: 'human', 2: 'ai_easy' }
 };
 
+const connect4 = {
+    board: Array(42).fill(0),
+    playerIds: [1, 2],
+    playerNames: { 1: 'Rot', 2: 'Gelb' },
+    roles: { 1: 'human', 2: 'human' },
+    turn: 1,
+    started: true,
+    hostSeat: null,
+    winner: null
+};
+
+const KNIFFEL_CATEGORIES = [
+    { id: 'ones', label: 'Einser' },
+    { id: 'twos', label: 'Zweier' },
+    { id: 'threes', label: 'Dreier' },
+    { id: 'fours', label: 'Vierer' },
+    { id: 'fives', label: 'Fünfer' },
+    { id: 'sixes', label: 'Sechser' },
+    { id: 'threeKind', label: 'Dreierpasch' },
+    { id: 'fourKind', label: 'Viererpasch' },
+    { id: 'fullHouse', label: 'Full House' },
+    { id: 'smallStraight', label: 'Kleine Straße' },
+    { id: 'largeStraight', label: 'Große Straße' },
+    { id: 'kniffel', label: 'Kniffel' },
+    { id: 'chance', label: 'Chance' }
+];
+
+const kniffel = {
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
+    scoresByPlayer: { 1: {}, 2: {} },
+    turn: 1,
+    dice: Array(5).fill(0),
+    held: Array(5).fill(false),
+    rollsLeft: 3,
+    started: true,
+    hostSeat: null,
+    winner: null
+};
+
+const battleship = {
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
+    boardByPlayer: {},
+    shotsByPlayer: { 1: [], 2: [] },
+    readySeats: [],
+    turn: 1,
+    started: true,
+    hostSeat: null,
+    winner: null,
+    view: 'target'
+};
+let battleshipPlayerToken = null;
+
 const uno = {
     hands: { 1: [], 2: [] },
     stock: [],
@@ -2014,6 +2188,7 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false } = {}) {
     slf.startPending = false;
     online.roomCode = null;
     lastOnlineVersion = 0;
+    battleshipPlayerToken = null;
     hub.view = 'HOME';
     hub.gameType = null;
 
@@ -2045,6 +2220,7 @@ function enterGameView() {
     const isMadn = hub.gameType === 'madn';
     const is3dGame = ['madn', 'muehle', 'dame'].includes(hub.gameType);
     const isClassic3dGame = ['muehle', 'dame'].includes(hub.gameType);
+    const isExtraGame = ['connect4', 'kniffel', 'battleship'].includes(hub.gameType);
     const gameView = document.getElementById('game-view');
     recordRecentlyPlayed(hub.gameType);
     document.getElementById('home-view').classList.add('hidden');
@@ -2052,6 +2228,7 @@ function enterGameView() {
     gameView.classList.toggle('uno-game', hub.gameType === 'uno');
     gameView.classList.toggle('card-game', ['romme', 'maumau'].includes(hub.gameType));
     gameView.classList.toggle('slf-game', hub.gameType === 'slf');
+    gameView.classList.toggle('extra-game', isExtraGame);
     gameView.classList.toggle('madn-game', isMadn);
     gameView.classList.toggle('madn-3d', is3dGame);
     document.getElementById('madn-immersive-header').classList.add('hidden');
@@ -2093,11 +2270,11 @@ function enterGameView() {
 
     document.getElementById('header-icon').textContent = info.icon;
     document.getElementById('header-title').textContent = info.title;
-    document.getElementById('word-game-panel').classList.toggle('hidden', hub.gameType !== 'slf');
+    document.getElementById('word-game-panel').classList.toggle('hidden', hub.gameType !== 'slf' && !isExtraGame);
     const show3D = is3dGame && gameView.classList.contains('madn-3d') && !!madn3dRenderer;
     gameView.classList.toggle('immersive-3d-game', show3D && isClassic3dGame);
     document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn && !show3D);
-    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf' || show3D);
+    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf' || isExtraGame || show3D);
     madn3dCanvas.classList.toggle('hidden', !show3D);
     updateBoardDimensions();
     if (isMadn && !document.fullscreenElement) {
@@ -2162,7 +2339,7 @@ function openGameSetup(gameType, tab = 'local') {
     hub.setupGameType = gameType;
     const info = GAME_INFO[gameType];
     const onlineOnly = gameType === 'slf';
-    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf'].includes(gameType);
+    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship'].includes(gameType);
     document.getElementById('tab-btn-local').classList.toggle('hidden', onlineOnly);
     document.getElementById('tab-btn-online').classList.toggle('hidden', !onlineSupported);
     if (onlineOnly) tab = 'online';
@@ -2181,6 +2358,8 @@ function openGameSetup(gameType, tab = 'local') {
                 + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
             : gameType === 'slf'
                 ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql und SlfSixPlayerRoundsMigration.sql noch SlfManualReviewMigration.sql aus.'
+                : ['connect4', 'kniffel', 'battleship'].includes(gameType)
+                    ? 'Für bestehende Supabase-Installationen muss AdditionalGamesMigration.sql in Supabase ausgeführt werden.'
             : '';
     document.getElementById('online-setup-note').textContent = [
         'Für automatische Spielerzuweisung muss OnlinePlayerAssignmentMigration.sql in Supabase ausgeführt sein.',
@@ -2270,6 +2449,32 @@ function openGameSetup(gameType, tab = 'local') {
                     <option value="ai_easy" selected>🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>
                 </select>
             </div>`;
+    } else if (gameType === 'connect4') {
+        slotsEl.innerHTML = [1, 2].map(id => `
+            <div class="slot-row">
+                <div class="slot-label-wrap"><span class="slot-dot" style="background:${id === 1 ? '#dc2626' : '#facc15'}"></span><span>${id === 1 ? 'Rot' : 'Gelb'}</span></div>
+                <select id="connect4-role-${id}" class="ui-select">
+                    <option value="human" ${id === 1 ? 'selected' : ''}>👤 Mensch</option>
+                    <option value="ai_easy" ${id === 2 ? 'selected' : ''}>🤖 Computer</option>
+                </select>
+            </div>`).join('');
+    } else if (gameType === 'kniffel') {
+        slotsEl.innerHTML = `
+            <label class="online-field">
+                <span>Spielerzahl</span>
+                <select id="kniffel-player-count" class="ui-select" onchange="renderKniffelSetupSlots()">
+                    <option value="2">2 Spieler</option><option value="3">3 Spieler</option>
+                    <option value="4" selected>4 Spieler</option>
+                </select>
+            </label>
+            <div id="kniffel-player-names" class="slot-stack"></div>`;
+        renderKniffelSetupSlots();
+    } else if (gameType === 'battleship') {
+        slotsEl.innerHTML = [1, 2].map(id => `
+            <div class="slot-row">
+                <div class="slot-label-wrap"><span class="slot-dot" style="background:${id === 1 ? '#38bdf8' : '#f97316'}"></span><span>Spieler ${id}</span></div>
+                <input id="slot-name-${id}" type="text" maxlength="20" value="Spieler ${id}" class="ui-input" aria-label="Name Spieler ${id}">
+            </div>`).join('');
     } else if (gameType !== 'slf') {
         const playerMeta = gameType === 'muehle' ? MUEHLE_META : DAME_META;
         const labels = gameType === 'muehle'
@@ -2299,6 +2504,17 @@ function openGameSetup(gameType, tab = 'local') {
     switchSetupTab(tab);
     document.getElementById('victory-modal').classList.add('hidden');
     document.getElementById('setup-modal').classList.remove('hidden');
+}
+
+function renderKniffelSetupSlots() {
+    const count = Number(document.getElementById('kniffel-player-count')?.value || 4);
+    const container = document.getElementById('kniffel-player-names');
+    if (!container) return;
+    container.innerHTML = Array.from({ length: count }, (_, index) => {
+        const seat = index + 1;
+        return `<label class="online-field"><span>Spieler ${seat}</span>
+            <input id="slot-name-${seat}" type="text" maxlength="20" value="Spieler ${seat}" class="ui-input" aria-label="Name Spieler ${seat}"></label>`;
+    }).join('');
 }
 
 function openSetupModal(tab = 'local') {
@@ -2360,7 +2576,7 @@ let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
 function updateBoardDimensions() {
     if (!boardWrapper || !boardSquare || hub.view !== 'GAME') return;
     const rect = boardWrapper.getBoundingClientRect();
-    if (['uno', 'romme', 'maumau', 'slf'].includes(hub.gameType)) {
+    if (['uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship'].includes(hub.gameType)) {
         boardSquare.style.width = `${Math.floor(rect.width)}px`;
         boardSquare.style.height = `${Math.floor(rect.height)}px`;
     } else {
@@ -2441,9 +2657,404 @@ function renderActiveBoard() {
     else if (hub.gameType === 'muehle') renderMuehleBoard();
     else if (hub.gameType === 'dame') renderDameBoard();
     else if (hub.gameType === 'tic') renderTicBoard();
+    else if (hub.gameType === 'connect4') renderConnect4Panel();
+    else if (hub.gameType === 'kniffel') renderKniffelPanel();
+    else if (hub.gameType === 'battleship') renderBattleshipPanel();
     else if (hub.gameType === 'uno') renderUnoBoard();
     else if (hub.gameType === 'romme') renderRommeBoard();
     else if (hub.gameType === 'maumau') renderMauMauBoard();
+}
+
+function applyConnect4Remote(payload) {
+    if (!Array.isArray(payload.board) || payload.board.length !== 42) return;
+    connect4.board = payload.board.map(value => value === 1 || value === 2 ? value : 0);
+    connect4.playerIds = Array.isArray(payload.playerIds) ? payload.playerIds : [1, 2];
+    connect4.playerNames = payload.playerNames || {};
+    connect4.roles = payload.roles || { 1: 'human', 2: 'human' };
+    connect4.turn = Number.isInteger(payload.turn) ? payload.turn : 1;
+    connect4.started = Boolean(payload.started);
+    connect4.hostSeat = payload.hostSeat ?? null;
+    connect4.winner = payload.winner ?? null;
+}
+
+function applyKniffelRemote(payload) {
+    if (!Array.isArray(payload.dice) || payload.dice.length !== 5
+        || !Array.isArray(payload.held) || payload.held.length !== 5
+        || !payload.scoresByPlayer || typeof payload.scoresByPlayer !== 'object') return;
+    kniffel.playerIds = Array.isArray(payload.playerIds) ? payload.playerIds : [1, 2];
+    kniffel.playerNames = payload.playerNames || {};
+    kniffel.scoresByPlayer = payload.scoresByPlayer;
+    kniffel.turn = Number.isInteger(payload.turn) ? payload.turn : 1;
+    kniffel.dice = payload.dice.map(value => Number.isInteger(value) && value >= 1 && value <= 6 ? value : 0);
+    kniffel.held = payload.held.map(Boolean);
+    kniffel.rollsLeft = Number.isInteger(payload.rollsLeft) ? Math.max(0, Math.min(3, payload.rollsLeft)) : 3;
+    kniffel.started = Boolean(payload.started);
+    kniffel.hostSeat = payload.hostSeat ?? null;
+    kniffel.winner = payload.winner ?? null;
+}
+
+function applyBattleshipRemote(payload) {
+    if (!Array.isArray(payload.playerIds)) return;
+    battleship.playerIds = payload.playerIds;
+    battleship.playerNames = payload.playerNames || {};
+    battleship.started = Boolean(payload.started);
+    battleship.hostSeat = payload.hostSeat ?? null;
+    battleship.turn = Number.isInteger(payload.turn) ? payload.turn : 1;
+    battleship.winner = payload.winner ?? null;
+    if (Array.isArray(payload.ownBoard)) {
+        battleship.ownBoard = payload.ownBoard;
+        battleship.boardByPlayer[online.mySeat] = payload.ownBoard;
+    }
+    if (Array.isArray(payload.shotsByMe)) battleship.shotsByMe = payload.shotsByMe;
+    if (Array.isArray(payload.incomingShots)) battleship.incomingShots = payload.incomingShots;
+}
+
+function checkConnect4Winner(board, position, seat) {
+    const row = Math.floor(position / 7);
+    const column = position % 7;
+    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+        let count = 1;
+        for (const direction of [-1, 1]) {
+            let r = row + dr * direction;
+            let c = column + dc * direction;
+            while (r >= 0 && r < 6 && c >= 0 && c < 7 && board[r * 7 + c] === seat) {
+                count++;
+                r += dr * direction;
+                c += dc * direction;
+            }
+        }
+        if (count >= 4) return seat;
+    }
+    return board.every(Boolean) ? 0 : null;
+}
+
+function playConnect4Column(column) {
+    if (!connect4.started || connect4.winner !== null || !Number.isInteger(column)
+        || column < 0 || column > 6) return;
+    const seat = connect4.turn;
+    if (online.active && (online.mySeat !== seat || !connect4.playerIds.includes(seat))) return;
+    if (!online.active && !connect4.playerIds.includes(seat)) return;
+    let position = -1;
+    for (let row = 5; row >= 0; row--) {
+        const index = row * 7 + column;
+        if (!connect4.board[index]) {
+            position = index;
+            break;
+        }
+    }
+    if (position < 0) return;
+    connect4.board[position] = seat;
+    connect4.winner = checkConnect4Winner(connect4.board, position, seat);
+    if (connect4.winner === null) connect4.turn = connect4.playerIds.find(id => id !== seat) || seat;
+    refreshAllUI();
+    renderConnect4Panel();
+    if (online.active) pushOnlineState();
+    else scheduleConnect4AI();
+}
+
+function scheduleConnect4AI() {
+    if (online.active || !connect4.started || connect4.winner !== null
+        || connect4.roles[connect4.turn] === 'human') return;
+    const boardAtScheduling = connect4.board;
+    const seatAtScheduling = connect4.turn;
+    window.setTimeout(() => {
+        if (hub.view !== 'GAME' || hub.gameType !== 'connect4'
+            || connect4.board !== boardAtScheduling || connect4.turn !== seatAtScheduling
+            || !connect4.started || connect4.winner !== null
+            || connect4.roles[connect4.turn] === 'human') return;
+        const seat = connect4.turn;
+        const options = [];
+        for (let column = 0; column < 7; column++) {
+            const row = Array.from({ length: 6 }, (_, index) => 5 - index)
+                .find(candidate => !connect4.board[candidate * 7 + column]);
+            if (row !== undefined) options.push({ column, position: row * 7 + column });
+        }
+        const findImmediateMove = player => options.find(({ position }) => {
+            const board = [...connect4.board];
+            board[position] = player;
+            return checkConnect4Winner(board, position, player) === player;
+        });
+        const move = findImmediateMove(seat)
+            || findImmediateMove(connect4.playerIds.find(id => id !== seat))
+            || options.sort((a, b) => Math.abs(a.column - 3) - Math.abs(b.column - 3))[0];
+        if (move) playConnect4Column(move.column);
+    }, 350);
+}
+
+function rollKniffelDice() {
+    if (!kniffel.started || kniffel.winner !== null || kniffel.rollsLeft <= 0) return;
+    if (online.active && online.mySeat !== kniffel.turn) return;
+    kniffel.dice = kniffel.dice.map((die, index) => kniffel.held[index] ? die : 1 + Math.floor(Math.random() * 6));
+    kniffel.rollsLeft--;
+    refreshAllUI();
+    renderKniffelPanel();
+    if (online.active) pushOnlineState();
+}
+
+function toggleKniffelDie(index) {
+    if (!kniffel.started || kniffel.winner !== null || !kniffel.dice[index]
+        || (online.active && online.mySeat !== kniffel.turn)) return;
+    kniffel.held[index] = !kniffel.held[index];
+    renderKniffelPanel();
+    if (online.active) pushOnlineState();
+}
+
+function scoreKniffelCategory(categoryId) {
+    if (!kniffel.started || kniffel.winner !== null || !kniffel.dice.every(Boolean)
+        || (online.active && online.mySeat !== kniffel.turn)) return;
+    const scores = kniffel.scoresByPlayer[kniffel.turn] || {};
+    if (Object.prototype.hasOwnProperty.call(scores, categoryId)) return;
+    scores[categoryId] = getKniffelScore(categoryId, kniffel.dice);
+    kniffel.scoresByPlayer[kniffel.turn] = scores;
+    if (kniffel.playerIds.every(id => KNIFFEL_CATEGORIES.every(({ id: category }) =>
+        Object.prototype.hasOwnProperty.call(kniffel.scoresByPlayer[id] || {}, category)))) {
+        const totals = kniffel.playerIds.map(id => [id, getKniffelTotal(kniffel.scoresByPlayer[id])]);
+        kniffel.winner = totals.sort((a, b) => b[1] - a[1])[0][0];
+    } else {
+        kniffel.turn = kniffel.playerIds[(kniffel.playerIds.indexOf(kniffel.turn) + 1) % kniffel.playerIds.length];
+    }
+    kniffel.dice = Array(5).fill(0);
+    kniffel.held = Array(5).fill(false);
+    kniffel.rollsLeft = 3;
+    refreshAllUI();
+    renderKniffelPanel();
+    if (kniffel.winner !== null) showVictoryModal(true);
+    if (online.active) pushOnlineState();
+}
+
+function getKniffelScore(categoryId, dice) {
+    const counts = Array(7).fill(0);
+    dice.forEach(value => counts[value]++);
+    const total = dice.reduce((sum, value) => sum + value, 0);
+    if (/^(ones|twos|threes|fours|fives|sixes)$/.test(categoryId)) {
+        const value = KNIFFEL_CATEGORIES.findIndex(item => item.id === categoryId) + 1;
+        return counts[value] * value;
+    }
+    if (categoryId === 'threeKind') return counts.some(count => count >= 3) ? total : 0;
+    if (categoryId === 'fourKind') return counts.some(count => count >= 4) ? total : 0;
+    if (categoryId === 'fullHouse') return counts.includes(3) && counts.includes(2) ? 25 : 0;
+    const distinct = new Set(dice);
+    const runs = [[1, 2, 3, 4], [2, 3, 4, 5], [3, 4, 5, 6]];
+    if (categoryId === 'smallStraight') return runs.some(run => run.every(value => distinct.has(value))) ? 30 : 0;
+    if (categoryId === 'largeStraight') return [1, 2, 3, 4, 5].every(value => distinct.has(value))
+        || [2, 3, 4, 5, 6].every(value => distinct.has(value)) ? 40 : 0;
+    if (categoryId === 'kniffel') return counts.includes(5) ? 50 : 0;
+    if (categoryId === 'chance') return total;
+    return 0;
+}
+
+function getKniffelTotal(scores) {
+    return getKniffelUpperTotal(scores) + getKniffelBonus(scores) + getKniffelLowerTotal(scores);
+}
+
+function getKniffelUpperTotal(scores) {
+    return KNIFFEL_CATEGORIES.slice(0, 6)
+        .reduce((sum, { id }) => sum + (scores[id] || 0), 0);
+}
+
+function getKniffelBonus(scores) {
+    return getKniffelUpperTotal(scores) >= 63 ? 35 : 0;
+}
+
+function getKniffelLowerTotal(scores) {
+    return KNIFFEL_CATEGORIES.slice(6)
+        .reduce((sum, { id }) => sum + (scores[id] || 0), 0);
+}
+
+function createBattleshipBoard() {
+    const ships = [];
+    for (const length of [5, 4, 3, 3, 2]) {
+        while (true) {
+            const horizontal = Math.random() < 0.5;
+            const row = Math.floor(Math.random() * 10);
+            const column = Math.floor(Math.random() * 10);
+            if (horizontal ? column + length > 10 : row + length > 10) continue;
+            const cells = Array.from({ length }, (_, offset) => horizontal
+                ? row * 10 + column + offset
+                : (row + offset) * 10 + column);
+            if (ships.some(ship => ship.some(cell => cells.includes(cell)))) continue;
+            ships.push(cells);
+            break;
+        }
+    }
+    return ships;
+}
+
+function escapeHtml(value) {
+    const element = document.createElement('span');
+    element.textContent = String(value ?? '');
+    return element.innerHTML;
+}
+
+async function fireBattleshipShot(index) {
+    if (!battleship.started || battleship.winner !== null || !Number.isInteger(index)
+        || index < 0 || index >= 100) return;
+    if (online.active) {
+        if (online.mySeat !== battleship.turn) return;
+        const { data, error } = await sbClient.rpc('fire_battleship_shot', {
+            p_room_code: online.roomCode,
+            p_token: battleshipPlayerToken,
+            p_index: index
+        });
+        if (error || !data || !data.version) {
+            showOnlineError(error ? error.message : 'Der Schuss konnte nicht ausgeführt werden.');
+            return;
+        }
+        lastOnlineVersion = data.version;
+        applyBattleshipRemote(data.state);
+        refreshAllUI();
+        renderBattleshipPanel();
+        return;
+    }
+    const targetSeat = battleship.playerIds.find(id => id !== battleship.turn);
+    const shots = battleship.shotsByPlayer[battleship.turn] || [];
+    if (!targetSeat || shots.some(shot => shot.index === index)) return;
+    const targetShips = battleship.boardByPlayer[targetSeat] || [];
+    const hit = targetShips.some(ship => ship.includes(index));
+    shots.push({ index, hit });
+    battleship.shotsByPlayer[battleship.turn] = shots;
+    const sunkAll = targetShips.flat().every(cell => shots.some(shot => shot.index === cell && shot.hit));
+    if (sunkAll) battleship.winner = battleship.turn;
+    else battleship.turn = targetSeat;
+    refreshAllUI();
+    renderBattleshipPanel();
+}
+
+function renderConnect4Panel() {
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    const current = connect4.playerNames[connect4.turn] || `Spieler ${connect4.turn}`;
+    panel.classList.remove('hidden');
+    panel.innerHTML = `<section class="extra-game-panel connect4-panel">
+        <h2>Vier gewinnt</h2>
+        <p>${connect4.winner === null ? `Am Zug: ${escapeHtml(current)}` : connect4.winner === 0 ? 'Unentschieden!' : `${escapeHtml(connect4.playerNames[connect4.winner] || 'Spieler')} gewinnt!`}</p>
+        <div class="connect4-grid" role="grid" aria-label="Vier gewinnt Spielfeld">${connect4.board.map((seat, index) => {
+            const column = index % 7;
+            return `<button type="button" class="connect4-cell seat-${seat}" data-column="${column}" aria-label="Spalte ${column + 1}, Feld ${Math.floor(index / 7) + 1}" ${seat || connect4.winner !== null ? 'disabled' : ''}></button>`;
+        }).join('')}</div>
+    </section>`;
+    panel.querySelectorAll('[data-column]').forEach(button => button.addEventListener('click', () =>
+        playConnect4Column(Number(button.dataset.column))));
+}
+
+function renderKniffelPanel() {
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    const diceReady = kniffel.dice.every(Boolean);
+    const activeName = kniffel.playerNames[kniffel.turn] || `Spieler ${kniffel.turn}`;
+    const renderDie = (value) => {
+        const visiblePips = {
+            1: [4],
+            2: [0, 8],
+            3: [0, 4, 8],
+            4: [0, 2, 6, 8],
+            5: [0, 2, 4, 6, 8],
+            6: [0, 2, 3, 5, 6, 8]
+        }[value] || [];
+        return Array.from({ length: 9 }, (_, pip) =>
+            `<span class="kniffel-pip${visiblePips.includes(pip) ? ' is-visible' : ''}"></span>`
+        ).join('');
+    };
+    const renderScoreRow = ({ id, label }) => `<tr>
+        <th scope="row">${label}</th>
+        ${kniffel.playerIds.map(seat => {
+            const scores = kniffel.scoresByPlayer[seat] || {};
+            const isScored = Object.prototype.hasOwnProperty.call(scores, id);
+            const canChoose = !isScored && seat === kniffel.turn && diceReady
+                && kniffel.winner === null && (!online.active || online.mySeat === seat);
+            const value = isScored ? scores[id] : canChoose ? getKniffelScore(id, kniffel.dice) : '';
+            const cell = canChoose
+                ? `<button type="button" class="kniffel-score-choice" data-category="${id}" aria-label="${label}: ${value} Punkte eintragen">${value}</button>`
+                : `<span class="${isScored ? 'kniffel-score-entered' : ''}">${value}</span>`;
+            return `<td class="${seat === kniffel.turn && kniffel.winner === null ? 'is-active' : ''}">${cell}</td>`;
+        }).join('')}
+    </tr>`;
+    const upperCategories = KNIFFEL_CATEGORIES.slice(0, 6);
+    const lowerCategories = KNIFFEL_CATEGORIES.slice(6);
+    const summaryRow = (label, scoreForPlayer, className = '') => `<tr class="kniffel-summary-row ${className}">
+        <th scope="row">${label}</th>
+        ${kniffel.playerIds.map(seat => `<td>${scoreForPlayer(kniffel.scoresByPlayer[seat] || {})}</td>`).join('')}
+    </tr>`;
+    panel.classList.remove('hidden');
+    panel.innerHTML = `<section class="extra-game-panel kniffel-panel">
+        <h2>Kniffel</h2>
+        ${kniffel.winner === null ? `<p>Am Zug: ${escapeHtml(activeName)} · Würfe übrig: ${kniffel.rollsLeft}</p>` : ''}
+        <div class="kniffel-dice">${kniffel.dice.map((die, index) => `<button type="button" class="kniffel-die${kniffel.held[index] ? ' held' : ''}" data-die="${index}" aria-label="Würfel ${index + 1}: ${die || 'noch nicht geworfen'}${kniffel.held[index] ? ', wird behalten' : ''}" aria-pressed="${kniffel.held[index]}" ${!die || !kniffel.rollsLeft || (online.active && online.mySeat !== kniffel.turn) ? 'disabled' : ''}>${renderDie(die || (index % 6) + 1)}</button>`).join('')}</div>
+        <button type="button" class="btn-primary" data-roll ${kniffel.rollsLeft <= 0 || kniffel.winner !== null || (online.active && online.mySeat !== kniffel.turn) ? 'disabled' : ''}>Würfeln</button>
+        <div class="kniffel-scorecard-wrap">
+            <table class="kniffel-scorecard">
+                <thead><tr><th scope="col">Kniffelblock</th>
+                    ${kniffel.playerIds.map(seat => `<th scope="col" class="${seat === kniffel.turn && kniffel.winner === null ? 'is-active' : ''}">${escapeHtml(kniffel.playerNames[seat] || `Spieler ${seat}`)}</th>`).join('')}
+                </tr></thead>
+                <tbody>
+                    <tr class="kniffel-section-row"><th colspan="${kniffel.playerIds.length + 1}">Oberer Block</th></tr>
+                    ${upperCategories.map(renderScoreRow).join('')}
+                    ${summaryRow('Summe oben', getKniffelUpperTotal)}
+                    ${summaryRow('Bonus (ab 63 Punkten)', getKniffelBonus, 'kniffel-bonus-row')}
+                    <tr class="kniffel-section-row"><th colspan="${kniffel.playerIds.length + 1}">Unterer Block</th></tr>
+                    ${lowerCategories.map(renderScoreRow).join('')}
+                    ${summaryRow('Summe unten', getKniffelLowerTotal)}
+                </tbody>
+                <tfoot>${summaryRow('Gesamtpunktzahl', getKniffelTotal, 'kniffel-grand-total')}</tfoot>
+            </table>
+        </div>
+    </section>`;
+    panel.querySelector('[data-roll]').addEventListener('click', rollKniffelDice);
+    panel.querySelectorAll('[data-die]').forEach(button => button.addEventListener('click', () =>
+        toggleKniffelDie(Number(button.dataset.die))));
+    panel.querySelectorAll('.kniffel-score-choice').forEach(button => button.addEventListener('click', () =>
+        scoreKniffelCategory(button.dataset.category)));
+}
+
+function renderBattleshipPanel() {
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    const ownBoard = battleship.ownBoard || battleship.boardByPlayer[online.active ? online.mySeat : battleship.turn] || [];
+    const shots = online.active
+        ? (battleship.shotsByMe || [])
+        : (battleship.shotsByPlayer[battleship.turn] || []);
+    const incoming = online.active
+        ? (battleship.incomingShots || [])
+        : (battleship.shotsByPlayer[battleship.playerIds.find(id => id !== battleship.turn)] || []);
+    const targetSeat = battleship.playerIds.find(id => id !== (online.active ? online.mySeat : battleship.turn));
+    const activeSeat = online.active ? battleship.turn : battleship.turn;
+    const lastIncomingShot = incoming[incoming.length - 1];
+    const shotNotice = lastIncomingShot
+        ? `Letzter gegnerischer Schuss: ${lastIncomingShot.hit ? 'Treffer' : 'Wasser'}`
+        : '';
+    const label = battleship.winner !== null
+        ? `${escapeHtml(battleship.playerNames[battleship.winner] || 'Spieler')} gewinnt!`
+        : `Am Zug: ${escapeHtml(battleship.playerNames[activeSeat] || `Spieler ${activeSeat}`)}`;
+    const showOwn = battleship.view === 'own';
+    const cells = ['<span class="battleship-axis"></span>'];
+    for (const column of 'ABCDEFGHIJ') {
+        cells.push(`<span class="battleship-axis">${column}</span>`);
+    }
+    for (let row = 0; row < 10; row++) {
+        cells.push(`<span class="battleship-axis">${row + 1}</span>`);
+        for (let column = 0; column < 10; column++) {
+            const index = row * 10 + column;
+            const fired = showOwn ? incoming.find(shot => shot.index === index) : shots.find(shot => shot.index === index);
+            const hasShip = showOwn && ownBoard.some(ship => ship.includes(index));
+            const isHit = fired && fired.hit;
+            cells.push(`<button type="button" class="battleship-cell${hasShip ? ' has-ship' : ''}${isHit ? ' is-hit' : fired ? ' is-miss' : ''}" data-shot="${index}" aria-label="Feld ${'ABCDEFGHIJ'[column]}${row + 1}" ${showOwn || !battleship.started || battleship.winner !== null || activeSeat !== (online.active ? online.mySeat : battleship.turn) || fired ? 'disabled' : ''}></button>`);
+        }
+    }
+    panel.classList.remove('hidden');
+    panel.innerHTML = `<section class="extra-game-panel battleship-panel">
+        <h2>Schiffe versenken</h2><p>${label}</p>
+        ${shotNotice ? `<p class="battleship-shot-notice">${shotNotice}</p>` : ''}
+        <p>${showOwn ? 'Deine Flotte und eingegangene Treffer' : 'Zielraster'}</p>
+        <button type="button" class="btn-secondary" data-view>${showOwn ? 'Zielraster anzeigen' : 'Eigenes Raster anzeigen'}</button>
+        <div class="battleship-grid" role="grid" aria-label="${showOwn ? 'Eigenes Spielfeld' : 'Gegnerisches Zielraster'}">${cells.join('')}</div>
+        <small>${targetSeat ? `Gegner: ${escapeHtml(battleship.playerNames[targetSeat] || `Spieler ${targetSeat}`)}` : ''}</small>
+    </section>`;
+    panel.querySelector('[data-view]').addEventListener('click', () => {
+        battleship.view = showOwn ? 'target' : 'own';
+        renderBattleshipPanel();
+    });
+    panel.querySelectorAll('[data-shot]').forEach(button => button.addEventListener('click', () =>
+        fireBattleshipShot(Number(button.dataset.shot))));
 }
 
 function mainLoop() {
@@ -3852,8 +4463,44 @@ function showVictoryModal(playSound) {
     } else if (hub.gameType === 'maumau') {
         document.getElementById('victory-winner-text').textContent =
             `${normalizeUnoPlayerName(maumau.playerNames[maumau.winner], maumau.winner)} gewinnt das Mau-Mau-Spiel!`;
+    } else if (hub.gameType === 'kniffel') {
+        const standings = kniffel.playerIds
+            .map(seat => ({
+                seat,
+                name: kniffel.playerNames[seat] || `Spieler ${seat}`,
+                score: getKniffelTotal(kniffel.scoresByPlayer[seat] || {})
+            }))
+            .sort((a, b) => b.score - a.score || a.seat - b.seat);
+        const topScore = standings[0]?.score ?? 0;
+        const winners = standings.filter(player => player.score === topScore);
+        document.getElementById('victory-winner-text').textContent = winners.length > 1
+            ? `Unentschieden: ${winners.map(player => player.name).join(', ')} mit ${topScore} Punkten!`
+            : `${winners[0]?.name || 'Spieler'} gewinnt mit ${topScore} Punkten!`;
+        let currentRank = 1;
+        standings.forEach((player, index) => {
+            if (index > 0 && player.score !== standings[index - 1].score) currentRank = index + 1;
+            const row = document.createElement('div');
+            row.className = 'ranking-row';
+            const playerLabel = document.createElement('span');
+            const rank = document.createElement('strong');
+            rank.textContent = `${currentRank}. Platz`;
+            playerLabel.append(rank, document.createTextNode(` • ${player.name}`));
+            const score = document.createElement('strong');
+            score.textContent = `${player.score} Punkte`;
+            row.append(playerLabel, score);
+            listEl.appendChild(row);
+        });
     }
     document.getElementById('victory-modal').classList.remove('hidden');
+}
+
+async function startNewGameFromVictory() {
+    if (hub.gameType !== 'kniffel') {
+        openSetupModal('local');
+        return;
+    }
+    if (online.active) await goHome();
+    openGameSetup('kniffel', 'local');
 }
 
 // --- 9. START & UI-SYNCHRONISATION ---
@@ -3896,6 +4543,30 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         slf.expiryPending = false;
         slf.startPending = false;
         slf.renderKey = null;
+    } else if (gameType === 'connect4' || gameType === 'kniffel' || gameType === 'battleship') {
+        const state = gameType === 'connect4' ? connect4 : gameType === 'kniffel' ? kniffel : battleship;
+        state.playerIds = [mySeat];
+        state.playerNames = { [mySeat]: playerNameForSeat };
+        state.hostSeat = mySeat;
+        state.started = false;
+        state.turn = mySeat;
+        state.winner = null;
+        if (gameType === 'connect4') {
+            state.board = Array(42).fill(0);
+            state.roles = { 1: 'human', 2: 'human' };
+        }
+        if (gameType === 'kniffel') {
+            state.scoresByPlayer = { [mySeat]: {} };
+            state.dice = Array(5).fill(0);
+            state.held = Array(5).fill(false);
+            state.rollsLeft = 3;
+        }
+        if (gameType === 'battleship') {
+            state.boardByPlayer = { [mySeat]: createBattleshipBoard() };
+            state.shotsByPlayer = { [mySeat]: [] };
+            state.readySeats = [mySeat];
+            state.view = 'target';
+        }
     } else if (gameType === 'madn') {
         madn.started = false;
         madn.hostSeat = mySeat;
@@ -3970,6 +4641,41 @@ async function startOnlineCardGame() {
     if (['madn', 'muehle', 'dame'].includes(hub.gameType)) return startOnlineClassicGame();
     if (hub.gameType === 'uno') return startOnlineUnoGame();
     if (hub.gameType === 'slf') return startOnlineSlfGame();
+    if (['connect4', 'kniffel', 'battleship'].includes(hub.gameType)) {
+        const gameType = hub.gameType;
+        const game = gameType === 'connect4' ? connect4 : gameType === 'kniffel' ? kniffel : battleship;
+        if (!online.active || game.started || online.mySeat !== game.hostSeat) return;
+        await syncOnlineStateNow();
+        if (!online.active || game.started || online.mySeat !== game.hostSeat) return;
+        if (game.playerIds.length < 2
+            || (gameType === 'kniffel' ? game.playerIds.length > 4 : game.playerIds.length !== 2)) {
+            document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
+            return;
+        }
+        let result;
+        if (gameType === 'battleship') {
+            result = await sbClient.rpc('start_battleship_game', {
+                p_room_code: online.roomCode,
+                p_token: battleshipPlayerToken
+            });
+        } else {
+            result = await sbClient.rpc('start_online_game', {
+                p_room_code: online.roomCode,
+                p_host_seat: online.mySeat
+            });
+        }
+        if (result.error || !result.data || !result.data.version) {
+            showOnlineError(result.error ? result.error.message : 'Die Partie konnte nicht gestartet werden.');
+            return;
+        }
+        lastOnlineVersion = result.data.version;
+        if (gameType === 'battleship') applyBattleshipRemote(result.data.state);
+        else game.started = true;
+        refreshAllUI();
+        renderActiveBoard();
+        syncUnoLobbyPanel();
+        return;
+    }
     if (!online.active || !['romme', 'maumau'].includes(hub.gameType)) return;
     const game = hub.gameType === 'romme' ? romme : maumau;
     if (game.started || online.mySeat !== game.hostSeat) return;
@@ -4315,6 +5021,7 @@ function startLocalGame() {
     online.isHost = false;
     online.roomCode = null;
     lastOnlineVersion = 0;
+    battleshipPlayerToken = null;
 
     if (gType === 'madn') {
         madn.started = true;
@@ -4450,6 +5157,73 @@ function startLocalGame() {
             renderMauMauBoard();
             scheduleMauMauAI();
         }
+    } else if (gType === 'connect4') {
+        connect4.board = Array(42).fill(0);
+        connect4.playerIds = [1, 2];
+        connect4.roles = {
+            1: document.getElementById('connect4-role-1').value,
+            2: document.getElementById('connect4-role-2').value
+        };
+        connect4.playerNames = {
+            1: connect4.roles[1] === 'human' ? 'Rot' : 'Computer',
+            2: connect4.roles[2] === 'human' ? 'Gelb' : 'Computer'
+        };
+        connect4.turn = 1;
+        connect4.started = true;
+        connect4.hostSeat = null;
+        connect4.winner = null;
+        hub.gameType = 'connect4';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🔴 Neue Vier-gewinnt-Partie gestartet!', '#fcd34d');
+        refreshAllUI();
+        renderConnect4Panel();
+        scheduleConnect4AI();
+    } else if (gType === 'kniffel') {
+        const playerCount = Number(document.getElementById('kniffel-player-count').value);
+        kniffel.playerIds = Array.from({ length: playerCount }, (_, index) => index + 1);
+        kniffel.playerNames = Object.fromEntries(kniffel.playerIds.map(id => [
+            id, normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id)
+        ]));
+        kniffel.scoresByPlayer = Object.fromEntries(kniffel.playerIds.map(id => [id, {}]));
+        kniffel.turn = kniffel.playerIds[0];
+        kniffel.dice = Array(5).fill(0);
+        kniffel.held = Array(5).fill(false);
+        kniffel.rollsLeft = 3;
+        kniffel.started = true;
+        kniffel.hostSeat = null;
+        kniffel.winner = null;
+        hub.gameType = 'kniffel';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🎲 Neue Kniffel-Partie gestartet!', '#fcd34d');
+        refreshAllUI();
+        renderKniffelPanel();
+    } else if (gType === 'battleship') {
+        battleship.playerIds = [1, 2];
+        battleship.playerNames = Object.fromEntries([1, 2].map(id => [
+            id, normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id)
+        ]));
+        battleship.boardByPlayer = { 1: createBattleshipBoard(), 2: createBattleshipBoard() };
+        battleship.shotsByPlayer = { 1: [], 2: [] };
+        battleship.readySeats = [1, 2];
+        battleship.turn = 1;
+        battleship.started = true;
+        battleship.hostSeat = null;
+        battleship.winner = null;
+        battleship.view = 'target';
+        battleship.ownBoard = null;
+        battleship.shotsByMe = null;
+        battleship.incomingShots = null;
+        hub.gameType = 'battleship';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🚢 Neue Schiffe-versenken-Partie gestartet!', '#fcd34d');
+        refreshAllUI();
+        renderBattleshipPanel();
     } else {
         dame.started = true;
         dame.hostSeat = null;
@@ -4691,6 +5465,29 @@ function refreshAllUI() {
                             : slf.phase === 'results' ? 'Die Runde ist ausgewertet.' : 'Warte auf Mitspieler.';
             sub = SLF_CATEGORY_PACKS[slf.theme].label;
             playerName = 'Gemeinsame Runde';
+        } else if (hub.gameType === 'connect4') {
+            title = connect4.winner === null
+                ? (connect4.playerNames[connect4.turn] || `Spieler ${connect4.turn}`)
+                : 'Partie beendet';
+            status = connect4.winner === null ? 'Vier gewinnt' : connect4.winner === 0 ? 'Unentschieden' : 'Sieg';
+            hint = connect4.winner === null ? 'Wähle eine Spalte für deinen Spielstein.' : 'Die Partie ist beendet.';
+            playerName = title;
+            color = connect4.turn === 1 ? '#dc2626' : '#eab308';
+        } else if (hub.gameType === 'kniffel') {
+            title = kniffel.winner === null
+                ? (kniffel.playerNames[kniffel.turn] || `Spieler ${kniffel.turn}`)
+                : 'Partie beendet';
+            status = kniffel.winner === null ? `${kniffel.rollsLeft} Würfe übrig` : 'Fertig';
+            hint = kniffel.winner === null ? 'Würfle und wähle anschließend eine Kategorie.' : 'Alle Punkte sind eingetragen.';
+            sub = `${getKniffelTotal(kniffel.scoresByPlayer[kniffel.turn] || {})} Punkte`;
+            playerName = title;
+            color = '#f59e0b';
+        } else if (hub.gameType === 'battleship') {
+            title = battleship.playerNames[battleship.turn] || `Spieler ${battleship.turn}`;
+            status = battleship.winner === null ? 'Schiffe versenken' : 'Sieg';
+            hint = battleship.winner === null ? 'Wähle ein Feld im Zielraster.' : 'Die Flotte wurde versenkt.';
+            playerName = title;
+            color = '#38bdf8';
         }
 
         document.getElementById('turn-badge-dot').style.backgroundColor = color;
@@ -4723,6 +5520,39 @@ function refreshAllUI() {
                 const stats = document.createElement('div');
                 stats.className = 'player-card-stats';
                 stats.textContent = `${slf.scoresByPlayer[id] || 0} Punkte`;
+                playerCard.appendChild(stats);
+                grid.appendChild(playerCard);
+            });
+            return;
+        }
+
+        if (['connect4', 'kniffel', 'battleship'].includes(hub.gameType)) {
+            const game = hub.gameType === 'connect4' ? connect4 : hub.gameType === 'kniffel' ? kniffel : battleship;
+            const playerColors = ['#dc2626', '#eab308', '#38bdf8', '#f97316', '#34d399', '#c084fc'];
+            grid.className = 'players-grid';
+            game.playerIds.forEach((id, index) => {
+                const playerCard = document.createElement('div');
+                playerCard.className = `player-card${game.turn === id && game.winner === null ? ' active' : ''}`;
+                const top = document.createElement('div');
+                top.className = 'player-card-top';
+                const wrap = document.createElement('div');
+                wrap.className = 'player-name-wrap';
+                const dot = document.createElement('span');
+                dot.className = 'player-color-dot';
+                dot.style.backgroundColor = playerColors[index % playerColors.length];
+                const name = document.createElement('span');
+                name.className = 'player-card-name';
+                name.textContent = game.playerNames[id] || `Spieler ${id}`;
+                wrap.append(dot, name);
+                top.appendChild(wrap);
+                playerCard.appendChild(top);
+                const stats = document.createElement('div');
+                stats.className = 'player-card-stats';
+                stats.textContent = hub.gameType === 'kniffel'
+                    ? `${getKniffelTotal(kniffel.scoresByPlayer[id] || {})} Punkte`
+                    : hub.gameType === 'battleship'
+                        ? `${(battleship.shotsByPlayer[id] || []).filter(shot => shot.hit).length} Treffer`
+                        : game.started ? `Spieler ${id}` : 'Warteraum';
                 playerCard.appendChild(stats);
                 grid.appendChild(playerCard);
             });

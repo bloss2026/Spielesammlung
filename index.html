@@ -187,7 +187,43 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'tic')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <!-- 5. UNO -->
+                <article class="game-card" data-game-id="connect4" data-game-category="board">
+                    <button class="game-card-select" type="button" aria-label="Vier gewinnt auswählen" onclick="openGameSetup('connect4', 'local')"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">🔴</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Vier gewinnt</h2>
+                                <div class="game-card-meta">2 Spieler • 7×6 Spielfeld</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Lass deine Spielsteine fallen und verbinde als Erste:r vier in einer Reihe.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'connect4')"><span aria-hidden="true">☆</span></button>
+                </article>
+
+                <article class="game-card" data-game-id="kniffel" data-game-category="board">
+                    <button class="game-card-select" type="button" aria-label="Kniffel auswählen" onclick="openGameSetup('kniffel', 'local')"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">🎲</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Kniffel</h2>
+                                <div class="game-card-meta">2–4 Spieler • 5 Würfel</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Würfle Kombinationen, fülle deinen Punkteblock und sammle den höchsten Gesamtwert.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'kniffel')"><span aria-hidden="true">☆</span></button>
+                </article>
+
+                <!-- 7. UNO -->
                 <article class="game-card" data-game-id="uno" data-game-category="cards">
                     <button class="game-card-select" type="button" aria-label="UNO auswählen" onclick="openGameSetup('uno', 'local')"></button>
                     <div class="game-card-content">
@@ -206,7 +242,7 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'uno')"><span aria-hidden="true">☆</span></button>
                 </article>
 
-                <!-- 6. Stadt-Land-Fluss -->
+                <!-- 8. Stadt-Land-Fluss -->
                 <article class="game-card" data-game-id="slf" data-game-category="word">
                     <button class="game-card-select" type="button" aria-label="Stadt-Land-Fluss auswählen" onclick="openGameSetup('slf', 'local')"></button>
                     <div class="game-card-content">
@@ -473,7 +509,7 @@
             <h2 class="modal-title font-game" style="color:#fcd34d">Siegerehrung!</h2>
             <p id="victory-winner-text" class="modal-sub">Herzlichen Glückwunsch!</p>
             <div id="victory-rankings" class="ranking-list"></div>
-            <button onclick="openSetupModal('local')" class="btn-primary-lg font-game">
+            <button onclick="startNewGameFromVictory()" class="btn-primary-lg font-game">
                 🔄 Neue Partie
             </button>
             <button onclick="goHome()" class="btn-secondary" style="width:100%;margin-top:8px">
