@@ -6104,7 +6104,7 @@ function renderSlfPanel() {
                 </label>
             `).join('')}
         </div>
-        <p id="slf-round-status" role="status"></p>
+        <p id="slf-round-status" role="status">Mit der ersten Abgabe endet die Schreibrunde für alle.</p>
         <div class="slf-actions">
             <button id="slf-submit" onclick="stopSlfRound()" class="btn-primary-lg"
                 ${mySubmission || slf.submissionPending ? 'disabled' : ''}>
