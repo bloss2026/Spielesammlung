@@ -3489,7 +3489,6 @@ function completeMadnMove(player, piece, move) {
         pushOnlineState();
     } else {
         advanceMadnTurn();
-        pushOnlineState();
     }
 }
 
@@ -3501,6 +3500,7 @@ function advanceMadnTurn() {
         if (!madn.players[idx].finished) {
             madn.currentIdx = idx;
             beginMadnTurn();
+            pushOnlineState();
             return;
         }
     }
