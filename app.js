@@ -1017,6 +1017,11 @@ function normalizeRoomCode(value) {
     return /^[0-9a-f]{24}$/i.test(code) ? code.toLowerCase() : code.toUpperCase();
 }
 
+function getOnlinePlayerName(value, gameType, seat) {
+    const displayedSeat = gameType === 'madn' ? seat + 1 : seat;
+    return normalizeUnoPlayerName(value, displayedSeat);
+}
+
 function isValidRoomCode(code) {
     return /^[A-HJ-NP-Z2-9]{8}$/.test(code) || /^[0-9a-f]{24}$/.test(code);
 }
@@ -1112,6 +1117,8 @@ function buildStatePayload() {
     if (hub.gameType === 'muehle') {
         return {
             gameType: 'muehle',
+            playerIds: muehle.playerIds,
+            hostSeat: muehle.hostSeat,
             board: muehle.board,
             playerNames: muehle.playerNames,
             turn: muehle.turn,
@@ -1127,6 +1134,8 @@ function buildStatePayload() {
     }
     return {
         gameType: 'dame',
+        playerIds: dame.playerIds,
+        hostSeat: dame.hostSeat,
         board: dame.board,
         playerNames: dame.playerNames,
         turn: dame.turn,
@@ -1444,8 +1453,8 @@ async function createOnlineRoom() {
     }
 
     const gType = hub.setupGameType;
-    const mySeat = parseInt(document.getElementById('online-seat-select').value, 10);
-    const playerName = normalizeUnoPlayerName(document.getElementById('uno-online-player-name').value, mySeat);
+    const mySeat = gType === 'madn' ? 0 : 1;
+    const playerName = getOnlinePlayerName(document.getElementById('uno-online-player-name').value, gType, mySeat);
     hub.gameType = gType;
     initGameForOnlineCreate(gType, mySeat, playerName);
 
@@ -1502,7 +1511,6 @@ async function joinOnlineRoom() {
     }
 
     const roomCode = normalizeRoomCode(document.getElementById('online-join-code').value);
-    let mySeat = parseInt(document.getElementById('online-seat-select').value, 10);
     const playerNameInput = document.getElementById('uno-online-player-name');
     if (!isValidRoomCode(roomCode)) {
         msg.textContent = 'Bitte einen gültigen 8-stelligen Raum-Code oder einen alten 24-stelligen Code eingeben.';
@@ -1519,108 +1527,24 @@ async function joinOnlineRoom() {
         return;
     }
 
+    const { data: joined, error: joinError } = await sbClient.rpc('join_online_game', {
+        p_room_code: roomCode,
+        p_name: playerNameInput.value.trim() || null
+    });
+    if (joinError || !joined || !joined.state || !Number.isInteger(joined.seat)) {
+        msg.textContent = joinError
+            ? `Beitritt fehlgeschlagen: ${joinError.message}`
+            : 'Der Spielerplatz konnte nicht automatisch zugewiesen werden.';
+        return;
+    }
+
+    const mySeat = joined.seat;
+    online.active = true;
     online.isHost = false;
-    if (data.state.gameType === 'uno') {
-        const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
-        if (occupiedSeats.includes(mySeat)) {
-            const freeSeat = [1, 2, 3, 4].find(seat => !occupiedSeats.includes(seat));
-            if (!freeSeat) {
-                msg.textContent = 'Alle vier UNO-Plätze sind bereits belegt.';
-                return;
-            }
-            mySeat = freeSeat;
-            document.getElementById('online-seat-select').value = String(freeSeat);
-            if (playerNameInput.dataset.customized !== 'true') {
-                playerNameInput.value = `Spieler ${freeSeat}`;
-            }
-        }
-        const { data: joined, error: joinError } = await sbClient.rpc('join_uno_game', {
-            p_room_code: roomCode,
-            p_seat: mySeat,
-            p_name: normalizeUnoPlayerName(playerNameInput.value, mySeat)
-        });
-        if (joinError || !joined || !joined.state) {
-            msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der UNO-Platz konnte nicht reserviert werden.';
-            return;
-        }
-        online.active = true;
-        online.roomCode = roomCode;
-        online.mySeat = mySeat;
-        lastOnlineVersion = joined.version;
-        applyRemotePayload(joined.state);
-    } else if (data.state.gameType === 'slf') {
-        const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
-        if (occupiedSeats.includes(mySeat)) {
-            const freeSeat = [1, 2, 3, 4, 5, 6].find(seat => !occupiedSeats.includes(seat));
-            if (!freeSeat) {
-                msg.textContent = 'Alle sechs Plätze sind bereits belegt.';
-                return;
-            }
-            mySeat = freeSeat;
-            document.getElementById('online-seat-select').value = String(freeSeat);
-            if (playerNameInput.dataset.customized !== 'true') {
-                playerNameInput.value = `Spieler ${freeSeat}`;
-            }
-        }
-        const { data: joined, error: joinError } = await sbClient.rpc('join_slf_game', {
-            p_room_code: roomCode,
-            p_seat: mySeat,
-            p_name: normalizeUnoPlayerName(playerNameInput.value, mySeat)
-        });
-        if (joinError || !joined || !joined.state) {
-            msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der Platz konnte nicht reserviert werden.';
-            return;
-        }
-        online.active = true;
-        online.roomCode = roomCode;
-        online.mySeat = mySeat;
-        lastOnlineVersion = joined.version;
-        applyRemotePayload(joined.state);
-    } else if (['romme', 'maumau'].includes(data.state.gameType)) {
-        const occupiedSeats = Array.isArray(data.state.playerIds) ? data.state.playerIds : [];
-        if (occupiedSeats.includes(mySeat)) {
-            const freeSeat = [1, 2, 3, 4].find(seat => !occupiedSeats.includes(seat));
-            if (!freeSeat) {
-                msg.textContent = 'Alle vier Plätze sind bereits belegt.';
-                return;
-            }
-            mySeat = freeSeat;
-            document.getElementById('online-seat-select').value = String(freeSeat);
-            if (playerNameInput.dataset.customized !== 'true') {
-                playerNameInput.value = `Spieler ${freeSeat}`;
-            }
-        }
-        const { data: joined, error: joinError } = await sbClient.rpc('join_card_game', {
-            p_room_code: roomCode,
-            p_seat: mySeat,
-            p_name: normalizeUnoPlayerName(playerNameInput.value, mySeat)
-        });
-        if (joinError || !joined || !joined.state) {
-            msg.textContent = joinError ? `Beitritt fehlgeschlagen: ${joinError.message}` : 'Der Platz konnte nicht reserviert werden.';
-            return;
-        }
-        online.active = true;
-        online.roomCode = roomCode;
-        online.mySeat = mySeat;
-        lastOnlineVersion = joined.version;
-        applyRemotePayload(joined.state);
-    } else {
-        online.active = true;
-        online.roomCode = roomCode;
-        online.mySeat = mySeat;
-        lastOnlineVersion = data.version;
-        applyRemotePayload(data.state);
-    }
-    if (data.state.gameType === 'madn') {
-        ensureMadnSeatJoined(mySeat, normalizeUnoPlayerName(playerNameInput.value, mySeat));
-        await pushOnlineState();
-    } else if (data.state.gameType === 'muehle') {
-        muehle.playerNames[mySeat] = normalizeUnoPlayerName(playerNameInput.value, mySeat);
-        await pushOnlineState();
-    } else if (data.state.gameType === 'dame') {
-        dame.playerNames[mySeat] = normalizeUnoPlayerName(playerNameInput.value, mySeat);
-        await pushOnlineState();
-    }
+    online.roomCode = roomCode;
+    online.mySeat = mySeat;
+    lastOnlineVersion = joined.version;
+    applyRemotePayload(joined.state);
     startOnlineSync();
     requestScreenWakeLock();
 
@@ -2174,7 +2098,7 @@ function openGameSetup(gameType, tab = 'local') {
         : 'Wähle Lokal/KI oder erstelle bzw. betrete einen Supabase-Raum.';
     document.getElementById('setup-error').classList.add('hidden');
     document.getElementById('online-status-msg').textContent = '';
-    document.getElementById('online-setup-note').textContent = ['romme', 'maumau'].includes(gameType)
+    const gameMigrationNote = ['romme', 'maumau'].includes(gameType)
         ? 'Für bestehende Supabase-Installationen: Führe CardGamesOnlineMigration.sql nach UnoShortRoomCodesMigration.sql aus. Karten sind nicht vor technischer Einsicht geschützt.'
         : gameType === 'uno'
             ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
@@ -2182,17 +2106,18 @@ function openGameSetup(gameType, tab = 'local') {
             : gameType === 'slf'
                 ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql und SlfSixPlayerRoundsMigration.sql noch SlfManualReviewMigration.sql aus.'
             : '';
+    document.getElementById('online-setup-note').textContent = [
+        'Für automatische Spielerzuweisung muss OnlinePlayerAssignmentMigration.sql in Supabase ausgeführt sein.',
+        gameMigrationNote
+    ].filter(Boolean).join(' ');
 
     document.getElementById('madn-rules-box').classList.toggle('hidden', gameType !== 'madn');
 
     const slotsEl = document.getElementById('local-slots-container');
-    const seatSelect = document.getElementById('online-seat-select');
-    const onlineSeatLabel = document.querySelector('#setup-tab-online .online-field span');
     const onlineNameField = document.getElementById('uno-online-player-name-field');
     const onlineNameInput = document.getElementById('uno-online-player-name');
     document.getElementById('slf-theme-field').classList.toggle('hidden', gameType !== 'slf');
     slotsEl.innerHTML = '';
-    seatSelect.innerHTML = '';
     onlineNameField.classList.remove('hidden');
 
     if (gameType === 'madn') {
@@ -2217,7 +2142,6 @@ function openGameSetup(gameType, tab = 'local') {
                         <option value="none">🚫 Aus</option>
                     </select>
                 </div>`;
-            seatSelect.innerHTML += `<option value="${d.id}">${d.label}</option>`;
         });
     } else if (gameType === 'uno') {
         const colors = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
@@ -2236,10 +2160,6 @@ function openGameSetup(gameType, tab = 'local') {
                     </select>
                 </div>`;
         }).join('');
-        seatSelect.innerHTML = Array.from({ length: 4 }, (_, index) =>
-            `<option value="${index + 1}">Spieler ${index + 1}</option>`
-        ).join('');
-        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
     } else if (['romme', 'maumau'].includes(gameType)) {
         const colors = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
         slotsEl.innerHTML = Array.from({ length: 4 }, (_, index) => {
@@ -2257,15 +2177,6 @@ function openGameSetup(gameType, tab = 'local') {
                     </select>
                 </div>`;
         }).join('');
-        seatSelect.innerHTML = Array.from({ length: 4 }, (_, index) =>
-            `<option value="${index + 1}">Spieler ${index + 1}</option>`
-        ).join('');
-        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
-    } else if (gameType === 'slf') {
-        seatSelect.innerHTML = Array.from({ length: 6 }, (_, index) =>
-            `<option value="${index + 1}">Spieler ${index + 1}</option>`
-        ).join('');
-        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
     } else if (gameType === 'tic') {
         const labels = ['Spieler 1', 'Spieler 2'];
         slotsEl.innerHTML = `
@@ -2283,11 +2194,7 @@ function openGameSetup(gameType, tab = 'local') {
                     <option value="ai_easy" selected>🤖 Computer (Leicht)</option><option value="ai_smart">🧠 Computer (Schlau)</option>
                 </select>
             </div>`;
-        seatSelect.innerHTML = `
-            <option value="1">${labels[0]}</option>
-            <option value="2">${labels[1]}</option>`;
-        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
-    } else {
+    } else if (gameType !== 'slf') {
         const playerMeta = gameType === 'muehle' ? MUEHLE_META : DAME_META;
         const labels = gameType === 'muehle'
             ? [`${playerMeta[1].name} (Beginnt)`, playerMeta[2].name]
@@ -2306,29 +2213,11 @@ function openGameSetup(gameType, tab = 'local') {
                     </select>
                 </div>`;
         }).join('');
-        seatSelect.innerHTML = labels.map((label, index) =>
-            `<option value="${index + 1}">${label}</option>`
-        ).join('');
-        if (onlineSeatLabel) onlineSeatLabel.textContent = 'Dein Platz';
     }
 
     if (onlineSupported) {
-        const seatNumber = parseInt(seatSelect.value, 10) || 0;
-        onlineNameInput.value = `Spieler ${gameType === 'madn' ? seatNumber + 1 : seatNumber}`;
-        onlineNameInput.dataset.customized = 'false';
+        onlineNameInput.value = '';
         onlineNameInput.setAttribute('aria-label', `Dein ${info.title}-Name`);
-        if (onlineNameInput.dataset.bound !== 'true') {
-            seatSelect.addEventListener('change', () => {
-                if (onlineNameInput.dataset.customized !== 'true') {
-                    const seat = parseInt(seatSelect.value, 10) || 0;
-                    onlineNameInput.value = `Spieler ${hub.setupGameType === 'madn' ? seat + 1 : seat}`;
-                }
-            });
-            onlineNameInput.addEventListener('input', () => {
-                onlineNameInput.dataset.customized = 'true';
-            });
-            onlineNameInput.dataset.bound = 'true';
-        }
     }
 
     switchSetupTab(tab);
@@ -2564,16 +2453,6 @@ function applyMadnRemote(remote) {
     const p = madn.players[madn.currentIdx];
     madn.validMoves = (madn.phase === 'SELECT_PIECE' && p && canControlMadn(p)) ? getMadnValidMoves(p, madn.dice) : [];
     if (madn.phase === 'GAME_OVER' && madn.rankings.length > 0) showVictoryModal(false);
-}
-
-function ensureMadnSeatJoined(seatId, playerName = '') {
-    if (!madn.players.some(p => p.id === seatId)) {
-        madn.players.push({
-            id: seatId, name: normalizeUnoPlayerName(playerName, seatId) || MADN_DEFS[seatId].name, role: 'human', isAI: false, finished: false,
-            pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
-        });
-        madn.players.sort((a, b) => a.id - b.id);
-    }
 }
 
 function madnGridToPx(gx, gy) {
@@ -3012,7 +2891,9 @@ const MUEHLE_META = {
 
 const muehle = {
     board: Array(24).fill(0),
+    playerIds: [1, 2],
     playerNames: { 1: 'Weiß', 2: 'Schwarz' },
+    hostSeat: null,
     turn: 1,
     phase: 'PLACE',
     stage: 'SETZEN',
@@ -3032,10 +2913,12 @@ function canControlMuehle() {
 
 function applyMuehleRemote(r) {
     muehle.board = r.board || Array(24).fill(0);
+    muehle.playerIds = r.playerIds || [1, 2];
     muehle.playerNames = {
         1: normalizeUnoPlayerName(r.playerNames?.[1] || MUEHLE_META[1].name, 1),
         2: normalizeUnoPlayerName(r.playerNames?.[2] || MUEHLE_META[2].name, 2)
     };
+    muehle.hostSeat = r.hostSeat ?? null;
     muehle.turn = r.turn || 1;
     muehle.phase = r.phase || 'PLACE';
     muehle.stage = r.stage || 'SETZEN';
@@ -3288,7 +3171,9 @@ const DAME_META = {
 
 const dame = {
     board: [],
+    playerIds: [1, 2],
     playerNames: { 1: 'Weiß', 2: 'Schwarz' },
+    hostSeat: null,
     turn: 1,
     phase: 'SELECT_OR_MOVE', // 'SELECT_OR_MOVE' | 'CHAIN_CAPTURE' | 'GAME_OVER'
     roles: { 1: 'human', 2: 'ai_smart' },
@@ -3331,10 +3216,12 @@ function canControlDame() {
 
 function applyDameRemote(r) {
     dame.board = r.board || createInitialDameBoard();
+    dame.playerIds = r.playerIds || [1, 2];
     dame.playerNames = {
         1: normalizeUnoPlayerName(r.playerNames?.[1] || DAME_META[1].name, 1),
         2: normalizeUnoPlayerName(r.playerNames?.[2] || DAME_META[2].name, 2)
     };
+    dame.hostSeat = r.hostSeat ?? null;
     dame.turn = r.turn || 1;
     dame.phase = r.phase || 'SELECT_OR_MOVE';
     dame.roles = r.roles || dame.roles;
@@ -3764,16 +3651,17 @@ function showVictoryModal(playSound) {
 
 // --- 9. START & UI-SYNCHRONISATION ---
 function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
+    const playerNameForSeat = getOnlinePlayerName(playerName, gameType, mySeat);
     if (gameType === 'uno') {
-        initUnoLobby(mySeat, playerName);
+        initUnoLobby(mySeat, playerNameForSeat);
     } else if (gameType === 'romme' || gameType === 'maumau') {
-        initCardGameLobby(gameType, mySeat, playerName);
+        initCardGameLobby(gameType, mySeat, playerNameForSeat);
     } else if (gameType === 'slf') {
         if (slf.timerId) clearInterval(slf.timerId);
         slf.timerId = null;
         slf.timerRoundKey = null;
         slf.playerIds = [mySeat];
-        slf.playerNames = { [mySeat]: normalizeUnoPlayerName(playerName, mySeat) };
+        slf.playerNames = { [mySeat]: playerNameForSeat };
         slf.hostSeat = mySeat;
         slf.started = false;
         slf.theme = document.getElementById('slf-theme-select').value;
@@ -3803,7 +3691,7 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         slf.renderKey = null;
     } else if (gameType === 'madn') {
         madn.players = [{
-            id: mySeat, name: normalizeUnoPlayerName(playerName, mySeat), role: 'human', isAI: false, finished: false,
+            id: mySeat, name: playerNameForSeat, role: 'human', isAI: false, finished: false,
             pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
         }];
         madn.currentIdx = 0; madn.dice = 6; madn.rollsUsed = 0; madn.phase = 'WAIT_ROLL';
@@ -3814,16 +3702,20 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
             forceCapture: document.getElementById('rule-force-capture')?.checked ?? true
         };
     } else if (gameType === 'muehle') {
+        muehle.playerIds = [mySeat];
+        muehle.hostSeat = mySeat;
         muehle.board = Array(24).fill(0); muehle.turn = 1; muehle.phase = 'PLACE'; muehle.stage = 'SETZEN';
         muehle.unplaced = { 1: 9, 2: 9 }; muehle.roles = { 1: 'human', 2: 'human' };
         muehle.playerNames = { 1: MUEHLE_META[1].name, 2: MUEHLE_META[2].name };
-        muehle.playerNames[mySeat] = normalizeUnoPlayerName(playerName, mySeat);
+        muehle.playerNames[mySeat] = playerNameForSeat;
         muehle.selectedNode = null; muehle.lastMillNodes = []; muehle.winner = null; muehle.winReason = '';
     } else {
+        dame.playerIds = [mySeat];
+        dame.hostSeat = mySeat;
         dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
         dame.roles = { 1: 'human', 2: 'human' }; dame.selected = null; dame.forcedChainPos = null;
         dame.playerNames = { 1: DAME_META[1].name, 2: DAME_META[2].name };
-        dame.playerNames[mySeat] = normalizeUnoPlayerName(playerName, mySeat);
+        dame.playerNames[mySeat] = playerNameForSeat;
         dame.winner = null; dame.winReason = '';
     }
 }
