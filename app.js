@@ -1088,6 +1088,10 @@ function buildStatePayload() {
             letter: slf.letter,
             submittedPlayers: slf.submittedPlayers,
             answersByPlayer: slf.answersByPlayer,
+            reviewSubmittedPlayers: slf.reviewSubmittedPlayers,
+            challengesByPlayer: slf.challengesByPlayer,
+            votesSubmittedPlayers: slf.votesSubmittedPlayers,
+            answerValidityByPlayer: slf.answerValidityByPlayer,
             scoresByPlayer: slf.scoresByPlayer,
             roundScoresByPlayer: slf.roundScoresByPlayer
         };
@@ -1205,9 +1209,15 @@ function applySlfRemote(payload) {
         ? payload.playerNames
         : {};
     const submittedPlayers = Array.isArray(payload.submittedPlayers) ? payload.submittedPlayers : [];
+    const reviewSubmittedPlayers = Array.isArray(payload.reviewSubmittedPlayers) ? payload.reviewSubmittedPlayers : [];
+    const votesSubmittedPlayers = Array.isArray(payload.votesSubmittedPlayers) ? payload.votesSubmittedPlayers : [];
     const answersByPlayer = payload.answersByPlayer && typeof payload.answersByPlayer === 'object'
         ? payload.answersByPlayer
         : {};
+    const challengesByPlayer = payload.challengesByPlayer && typeof payload.challengesByPlayer === 'object'
+        && !Array.isArray(payload.challengesByPlayer) ? payload.challengesByPlayer : {};
+    const answerValidityByPlayer = payload.answerValidityByPlayer && typeof payload.answerValidityByPlayer === 'object'
+        && !Array.isArray(payload.answerValidityByPlayer) ? payload.answerValidityByPlayer : {};
     const validTheme = Object.prototype.hasOwnProperty.call(SLF_CATEGORY_PACKS, payload.theme);
     const expectedCategories = validTheme ? SLF_CATEGORY_PACKS[payload.theme].categories : [];
     const validSeats = playerIds.length >= 1
@@ -1218,11 +1228,14 @@ function applySlfRemote(payload) {
         ? payload.phase === 'lobby' && payload.round === 0
         : payload.started === true
             && playerIds.length >= 2
-            && ['writing', 'results', 'finished'].includes(payload.phase)
+            && ['writing', 'review', 'voting', 'results', 'finished'].includes(payload.phase)
             && Number.isInteger(payload.round) && payload.round >= 1 && payload.round <= SLF_TOTAL_ROUNDS
             && Number.isFinite(Number(payload.roundStartedAt))
             && SLF_LETTERS.includes(payload.letter)
-            && (payload.phase === 'writing' || submittedPlayers.length === playerIds.length);
+            && (payload.phase === 'writing' || submittedPlayers.length === playerIds.length)
+            && (payload.phase !== 'voting' || reviewSubmittedPlayers.length === playerIds.length)
+            && (!['results', 'finished'].includes(payload.phase)
+                || reviewSubmittedPlayers.length === 0 || reviewSubmittedPlayers.length === playerIds.length);
     const scoresByPlayer = payload.scoresByPlayer && typeof payload.scoresByPlayer === 'object'
         && !Array.isArray(payload.scoresByPlayer) ? payload.scoresByPlayer : {};
     const roundScoresByPlayer = payload.roundScoresByPlayer && typeof payload.roundScoresByPlayer === 'object'
@@ -1237,6 +1250,22 @@ function applySlfRemote(payload) {
             expectedCategories.includes(category) && typeof answer === 'string' && answer.length <= 40
         )
     );
+    const validPlayerSubmissions = submissions => submissions.every(id => playerIds.includes(id))
+        && new Set(submissions).size === submissions.length;
+    const validChallenges = Object.entries(challengesByPlayer).every(([seat, challenges]) =>
+        playerIds.includes(Number(seat))
+        && Array.isArray(challenges)
+        && challenges.every(challenge => challenge && Number.isInteger(challenge.answerer)
+            && playerIds.includes(challenge.answerer)
+            && challenge.answerer !== Number(seat)
+            && expectedCategories.includes(challenge.category))
+    );
+    const validAnswerValidity = Object.entries(answerValidityByPlayer).every(([seat, categories]) =>
+        playerIds.includes(Number(seat))
+        && categories && typeof categories === 'object' && !Array.isArray(categories)
+        && Object.entries(categories).every(([category, valid]) =>
+            expectedCategories.includes(category) && typeof valid === 'boolean')
+    );
     if (!validSeats
         || !validTheme
         || !Array.isArray(payload.categories)
@@ -1247,15 +1276,20 @@ function applySlfRemote(payload) {
         || !validPhase
         || !submittedPlayers.every(id => playerIds.includes(id))
         || new Set(submittedPlayers).size !== submittedPlayers.length
+        || !validPlayerSubmissions(reviewSubmittedPlayers)
+        || !validPlayerSubmissions(votesSubmittedPlayers)
         || !validScoreMap(scoresByPlayer)
         || !validScoreMap(roundScoresByPlayer)
         || !validAnswers
+        || !validChallenges
+        || !validAnswerValidity
         || !answersByPlayer || typeof answersByPlayer !== 'object' || Array.isArray(answersByPlayer)) {
         showOnlineError('Der Stadt-Land-Fluss-Raum enthält einen ungültigen Spielzustand.');
         return;
     }
 
     const previousRound = slf.round;
+    const previousPhase = slf.phase;
     slf.playerIds = playerIds;
     slf.playerNames = Object.fromEntries(playerIds.map(id => [
         id,
@@ -1271,16 +1305,34 @@ function applySlfRemote(payload) {
     slf.letter = payload.letter || 'A';
     slf.submittedPlayers = submittedPlayers;
     slf.answersByPlayer = answersByPlayer;
+    slf.reviewSubmittedPlayers = reviewSubmittedPlayers;
+    slf.challengesByPlayer = challengesByPlayer;
+    slf.votesSubmittedPlayers = votesSubmittedPlayers;
+    slf.answerValidityByPlayer = answerValidityByPlayer;
     slf.scoresByPlayer = Object.fromEntries(playerIds.map(id => [id, scoresByPlayer[id] || 0]));
     slf.roundScoresByPlayer = Object.fromEntries(playerIds.map(id => [id, roundScoresByPlayer[id] || 0]));
-    slf.running = payload.started && payload.phase === 'writing';
+    slf.running = payload.started && ['writing', 'review', 'voting'].includes(payload.phase);
+    if (payload.phase !== 'writing') slf.submissionPending = false;
+    if (payload.phase !== 'review') slf.reviewPending = false;
+    if (payload.phase !== 'voting') slf.votePending = false;
+    const phaseDuration = SLF_PHASE_SECONDS[payload.phase] || 0;
     slf.seconds = slf.running
-        ? Math.max(0, Math.ceil((Number(payload.roundStartedAt) + 60000 - Date.now()) / 1000))
+        ? Math.max(0, Math.ceil((Number(payload.roundStartedAt) + phaseDuration * 1000 - Date.now()) / 1000))
         : 0;
-    if (previousRound !== slf.round) slf.draftAnswers = {};
+    if (previousRound !== slf.round) {
+        slf.draftAnswers = {};
+        slf.challengeDraft = {};
+        slf.voteDraft = {};
+    } else if (previousPhase !== payload.phase && payload.phase === 'review') {
+        slf.challengeDraft = {};
+    } else if (previousPhase !== payload.phase && payload.phase === 'voting') {
+        slf.voteDraft = {};
+    }
 
     const submittedByMe = slf.submittedPlayers.includes(online.mySeat);
-    const renderKey = `${slf.started}:${slf.phase}:${slf.round}:${submittedByMe}:${slf.submittedPlayers.length}`;
+    const reviewSubmittedByMe = slf.reviewSubmittedPlayers.includes(online.mySeat);
+    const votesSubmittedByMe = slf.votesSubmittedPlayers.includes(online.mySeat);
+    const renderKey = `${slf.started}:${slf.phase}:${slf.round}:${submittedByMe}:${slf.submittedPlayers.length}:${reviewSubmittedByMe}:${slf.reviewSubmittedPlayers.length}:${votesSubmittedByMe}:${slf.votesSubmittedPlayers.length}`;
     if (slf.renderKey !== renderKey) {
         slf.renderKey = renderKey;
         renderSlfPanel();
@@ -1670,8 +1722,8 @@ const GAME_INFO = {
             '<p><strong>Buchstabe:</strong> Für jede Runde wird zufällig ein Startbuchstabe gewählt.</p>',
             '<p><strong>Online:</strong> 2 bis 6 Spieler treten mit einem Raum-Code bei und geben ihre Antworten gleichzeitig auf eigenen Geräten ein.</p>',
             '<p><strong>Spielende:</strong> Nach 6 Runden werden alle Punkte addiert und Gewinner sowie Rangfolge angezeigt.</p>',
-            '<p><strong>Themen:</strong> Wähle zwischen klassischen Kategorien, Eishockey oder Musik.</p>',
-            '<p><strong>Punkte:</strong> Ein gültiger Begriff bringt einen Punkt. Haben mehrere Spieler denselben Begriff, gibt es dafür keine Punkte.</p>'
+            '<p><strong>Themen:</strong> Wähle zwischen klassischen Kategorien oder Musik.</p>',
+            '<p><strong>Punkte:</strong> Eine gültige, einzigartige Antwort bringt 10 Punkte. Haben mehrere Spieler dieselbe gültige Antwort, gibt es je 5 Punkte. Falsche, leere oder bei einem Einspruch nicht bestätigte Antworten bringen 0 Punkte.</p>'
         ]
     }
 };
@@ -1877,6 +1929,7 @@ const SLF_CATEGORY_PACKS = {
 
 const SLF_LETTERS = 'ABCDEFGHIKLMNOPRSTUVW';
 const SLF_TOTAL_ROUNDS = 6;
+const SLF_PHASE_SECONDS = { writing: 60, review: 45, voting: 45 };
 const slf = {
     playerIds: [],
     playerNames: {},
@@ -1893,10 +1946,18 @@ const slf = {
     timerRoundKey: null,
     submittedPlayers: [],
     answersByPlayer: {},
+    reviewSubmittedPlayers: [],
+    challengesByPlayer: {},
+    votesSubmittedPlayers: [],
+    answerValidityByPlayer: {},
     scoresByPlayer: {},
     roundScoresByPlayer: {},
     draftAnswers: {},
+    challengeDraft: {},
+    voteDraft: {},
     submissionPending: false,
+    reviewPending: false,
+    votePending: false,
     expiryPending: false,
     startPending: false,
     renderKey: null,
@@ -2081,7 +2142,7 @@ function openGameSetup(gameType, tab = 'local') {
             ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
                 + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
             : gameType === 'slf'
-                ? 'Für bestehende Supabase-Installationen: Führe zuerst SlfOnlineMigration.sql und danach SlfSixPlayerRoundsMigration.sql aus.'
+                ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql und SlfSixPlayerRoundsMigration.sql noch SlfManualReviewMigration.sql aus.'
             : '';
 
     document.getElementById('madn-rules-box').classList.toggle('hidden', gameType !== 'madn');
@@ -3687,10 +3748,18 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         slf.running = false;
         slf.submittedPlayers = [];
         slf.answersByPlayer = {};
+        slf.reviewSubmittedPlayers = [];
+        slf.challengesByPlayer = {};
+        slf.votesSubmittedPlayers = [];
+        slf.answerValidityByPlayer = {};
         slf.scoresByPlayer = { [mySeat]: 0 };
         slf.roundScoresByPlayer = {};
         slf.draftAnswers = {};
+        slf.challengeDraft = {};
+        slf.voteDraft = {};
         slf.submissionPending = false;
+        slf.reviewPending = false;
+        slf.votePending = false;
         slf.expiryPending = false;
         slf.startPending = false;
         slf.renderKey = null;
@@ -3891,16 +3960,122 @@ async function stopSlfRound() {
     }
 }
 
+function slfAnswerKey(answerer, category) {
+    return JSON.stringify([answerer, category]);
+}
+
+function isSlfAnswerChallengeable(answer) {
+    const value = String(answer || '').trim();
+    return value.length > 0
+        && value.normalize('NFC').slice(0, 1).toLocaleLowerCase('de-DE')
+            === slf.letter.toLocaleLowerCase('de-DE');
+}
+
+function getSlfChallenges() {
+    const challenges = new Map();
+    Object.values(slf.challengesByPlayer).flat().forEach(challenge => {
+        challenges.set(slfAnswerKey(challenge.answerer, challenge.category), challenge);
+    });
+    return [...challenges.values()];
+}
+
+function toggleSlfChallenge(answerer, category) {
+    if (slf.phase !== 'review' || slf.reviewSubmittedPlayers.includes(online.mySeat)
+        || answerer === online.mySeat
+        || !isSlfAnswerChallengeable(slf.answersByPlayer[answerer]?.[category])) return;
+    const key = slfAnswerKey(answerer, category);
+    if (slf.challengeDraft[key]) delete slf.challengeDraft[key];
+    else slf.challengeDraft[key] = true;
+    renderSlfPanel();
+}
+
+async function submitSlfChallenges() {
+    if (!online.active || hub.gameType !== 'slf' || slf.phase !== 'review'
+        || slf.reviewSubmittedPlayers.includes(online.mySeat) || slf.reviewPending) return;
+    const challenges = Object.keys(slf.challengeDraft)
+        .filter(key => slf.challengeDraft[key])
+        .map(key => {
+            const [answerer, category] = JSON.parse(key);
+            return { answerer, category };
+        });
+    slf.reviewPending = true;
+    renderSlfPanel();
+    try {
+        const { data, error } = await sbClient.rpc('submit_slf_challenges', {
+            p_room_code: online.roomCode,
+            p_seat: online.mySeat,
+            p_round: slf.round,
+            p_challenges: challenges
+        });
+        if (!applySlfRpcResult(data, error, 'Deine Prüfung konnte nicht abgegeben werden.')) {
+            slf.reviewPending = false;
+            if (slf.phase === 'review') renderSlfPanel();
+            return;
+        }
+        slf.reviewPending = false;
+    } catch (error) {
+        slf.reviewPending = false;
+        showOnlineError(error.message || String(error));
+        if (slf.phase === 'review') renderSlfPanel();
+    }
+}
+
+function setSlfVote(answerer, category, valid) {
+    if (slf.phase !== 'voting' || slf.votesSubmittedPlayers.includes(online.mySeat)
+        || answerer === online.mySeat) return;
+    slf.voteDraft[slfAnswerKey(answerer, category)] = valid;
+    renderSlfPanel();
+}
+
+async function submitSlfVotes() {
+    if (!online.active || hub.gameType !== 'slf' || slf.phase !== 'voting'
+        || slf.votesSubmittedPlayers.includes(online.mySeat) || slf.votePending) return;
+    const votes = getSlfChallenges()
+        .filter(challenge => challenge.answerer !== online.mySeat)
+        .map(challenge => {
+            const key = slfAnswerKey(challenge.answerer, challenge.category);
+            return {
+                answerer: challenge.answerer,
+                category: challenge.category,
+                valid: slf.voteDraft[key]
+            };
+        });
+    if (votes.some(vote => typeof vote.valid !== 'boolean')) return;
+    slf.votePending = true;
+    renderSlfPanel();
+    try {
+        const { data, error } = await sbClient.rpc('submit_slf_votes', {
+            p_room_code: online.roomCode,
+            p_seat: online.mySeat,
+            p_round: slf.round,
+            p_votes: votes
+        });
+        if (!applySlfRpcResult(data, error, 'Deine Stimmen konnten nicht abgegeben werden.')) {
+            slf.votePending = false;
+            if (slf.phase === 'voting') renderSlfPanel();
+            return;
+        }
+        slf.votePending = false;
+    } catch (error) {
+        slf.votePending = false;
+        showOnlineError(error.message || String(error));
+        if (slf.phase === 'voting') renderSlfPanel();
+    }
+}
+
 async function expireSlfRound() {
-    if (!online.active || hub.gameType !== 'slf' || slf.phase !== 'writing' || slf.expiryPending) return;
+    if (!online.active || hub.gameType !== 'slf'
+        || !Object.prototype.hasOwnProperty.call(SLF_PHASE_SECONDS, slf.phase)
+        || slf.expiryPending) return;
     slf.expiryPending = true;
+    const expiredPhase = slf.phase;
     try {
         const { data, error } = await sbClient.rpc('expire_slf_round', {
             p_room_code: online.roomCode,
             p_round: slf.round
         });
-        if (!applySlfRpcResult(data, error, 'Die abgelaufene Runde konnte nicht ausgewertet werden.')
-            || slf.phase === 'writing') {
+        if (!applySlfRpcResult(data, error, 'Die abgelaufene Phase konnte nicht abgeschlossen werden.')
+            || slf.phase === expiredPhase) {
             slf.expiryPending = false;
         }
     } catch (error) {
@@ -3910,21 +4085,22 @@ async function expireSlfRound() {
 }
 
 function syncSlfTimer() {
-    if (slf.phase !== 'writing' || !slf.roundStartedAt) {
+    const phaseDuration = SLF_PHASE_SECONDS[slf.phase];
+    if (!phaseDuration || !slf.roundStartedAt) {
         if (slf.timerId) clearInterval(slf.timerId);
         slf.timerId = null;
         slf.timerRoundKey = null;
         slf.running = false;
         return;
     }
-    const roundKey = `${slf.round}:${slf.roundStartedAt}`;
+    const roundKey = `${slf.round}:${slf.phase}:${slf.roundStartedAt}`;
     if (slf.timerId && slf.timerRoundKey === roundKey) return;
     if (slf.timerId) clearInterval(slf.timerId);
     slf.timerRoundKey = roundKey;
     slf.running = true;
     slf.expiryPending = false;
     const updateTime = () => {
-        slf.seconds = Math.max(0, Math.ceil((Number(slf.roundStartedAt) + 60000 - Date.now()) / 1000));
+        slf.seconds = Math.max(0, Math.ceil((Number(slf.roundStartedAt) + phaseDuration * 1000 - Date.now()) / 1000));
         const timeEl = document.getElementById('slf-time');
         if (timeEl) timeEl.textContent = `${slf.seconds}s`;
         const statusBadge = document.getElementById('status-badge');
@@ -4309,9 +4485,11 @@ function refreshAllUI() {
             status = slf.running ? `${slf.seconds}s`
                 : slf.phase === 'finished' ? 'Fertig'
                     : slf.phase === 'results' ? 'Auswertung' : 'Warteraum';
-            hint = slf.running ? `Startbuchstabe ${slf.letter}`
-                : slf.phase === 'finished' ? 'Alle 6 Runden sind beendet.'
-                    : slf.phase === 'results' ? 'Die Runde ist ausgewertet.' : 'Warte auf Mitspieler.';
+            hint = slf.phase === 'writing' ? `Startbuchstabe ${slf.letter}`
+                : slf.phase === 'review' ? 'Antworten prüfen und Einsprüche markieren.'
+                    : slf.phase === 'voting' ? 'Über beanstandete Antworten abstimmen.'
+                        : slf.phase === 'finished' ? 'Alle 6 Runden sind beendet.'
+                            : slf.phase === 'results' ? 'Die Runde ist ausgewertet.' : 'Warte auf Mitspieler.';
             sub = SLF_CATEGORY_PACKS[slf.theme].label;
             playerName = 'Gemeinsame Runde';
         }
@@ -4626,6 +4804,122 @@ function getCardLayout(hand) {
     return { cardW, cardH, w, gap, startX, y };
 }
 
+function renderSlfReviewPanel(panel, isVoting) {
+    const alreadySubmitted = isVoting
+        ? slf.votesSubmittedPlayers.includes(online.mySeat)
+        : slf.reviewSubmittedPlayers.includes(online.mySeat);
+    const pending = isVoting ? slf.votePending : slf.reviewPending;
+    const timerLabel = isVoting ? 'ABSTIMMUNG' : 'PRÜFUNG';
+    const title = isVoting ? 'Über Einsprüche abstimmen' : 'Antworten prüfen';
+    const challenges = getSlfChallenges();
+    const canSubmitVotes = challenges
+        .filter(challenge => challenge.answerer !== online.mySeat)
+        .every(challenge => typeof slf.voteDraft[slfAnswerKey(challenge.answerer, challenge.category)] === 'boolean');
+
+    panel.innerHTML = `
+        <div class="slf-topbar">
+            <div>
+                <span class="slf-overline">${SLF_CATEGORY_PACKS[slf.theme].label.toUpperCase()} · RUNDE ${slf.round}</span>
+                <h2 class="slf-title">${title}</h2>
+            </div>
+            <div class="slf-timer">
+                <span>${timerLabel}</span>
+                <strong id="slf-time">${slf.seconds}s</strong>
+            </div>
+        </div>
+        <p class="slf-review-instructions">Startbuchstabe: <strong>${slf.letter}</strong>. ${isVoting
+            ? 'Stimme über beanstandete Antworten ab. Der Verfasser stimmt nicht über die eigene Antwort ab. Eine Mehrheit der anderen Spieler muss die Antwort bestätigen.'
+            : 'Setze Einspruch bei Antworten, die nicht zur Kategorie passen. Antworten mit passendem Anfangsbuchstaben gelten ohne Einspruch als richtig.'}</p>
+        <p class="slf-review-progress" id="slf-review-progress" role="status"></p>
+        <div id="slf-review-grid" class="slf-category-grid slf-answer-grid"></div>
+        <div class="slf-actions">
+            <button id="slf-review-submit" class="btn-primary-lg"
+                onclick="${isVoting ? 'submitSlfVotes()' : 'submitSlfChallenges()'}"
+                ${alreadySubmitted || pending || (isVoting && !canSubmitVotes) ? 'disabled' : ''}>
+                ${alreadySubmitted ? (isVoting ? 'Stimmen abgegeben' : 'Prüfung abgegeben')
+                    : isVoting ? 'Stimmen abgeben' : 'Prüfung abgeben'}
+            </button>
+        </div>`;
+
+    const progress = document.getElementById('slf-review-progress');
+    const progressCount = isVoting ? slf.votesSubmittedPlayers.length : slf.reviewSubmittedPlayers.length;
+    progress.textContent = alreadySubmitted
+        ? `Deine ${isVoting ? 'Stimmen' : 'Prüfung'} sind gespeichert. ${progressCount}/${slf.playerIds.length} Spieler fertig.`
+        : `${isVoting ? 'Abstimmungen' : 'Prüfungen'} eingegangen: ${progressCount}/${slf.playerIds.length}.`;
+
+    const grid = document.getElementById('slf-review-grid');
+    const categoriesToRender = isVoting
+        ? [...new Set(challenges.map(challenge => challenge.category))]
+        : slf.categories;
+    categoriesToRender.forEach(category => {
+        const card = document.createElement('div');
+        card.className = 'slf-category-card slf-review-card';
+        const label = document.createElement('span');
+        label.textContent = category;
+        card.appendChild(label);
+
+        const categoryChallenges = challenges.filter(challenge => challenge.category === category);
+        const answererIds = isVoting
+            ? categoryChallenges.map(challenge => challenge.answerer)
+            : slf.playerIds;
+        answererIds.forEach(answerer => {
+            const answer = slf.answersByPlayer[answerer]?.[category] || '';
+            const row = document.createElement('div');
+            row.className = 'slf-review-answer';
+            const name = document.createElement('span');
+            name.textContent = slf.playerNames[answerer] || `Spieler ${answerer}`;
+            const value = document.createElement('strong');
+            value.textContent = answer || '—';
+            row.append(name, value);
+
+            if (isVoting && answerer === online.mySeat) {
+                const note = document.createElement('small');
+                note.textContent = 'Deine Antwort – keine Selbstbewertung';
+                row.appendChild(note);
+            } else if (isVoting) {
+                const voteChoices = document.createElement('div');
+                voteChoices.className = 'slf-vote-choices';
+                const key = slfAnswerKey(answerer, category);
+                [
+                    { value: true, text: 'Richtig' },
+                    { value: false, text: 'Falsch' }
+                ].forEach(choice => {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = `btn-secondary${slf.voteDraft[key] === choice.value ? ' is-selected' : ''}`;
+                    button.textContent = choice.text;
+                    button.disabled = alreadySubmitted || pending;
+                    button.setAttribute('aria-pressed', String(slf.voteDraft[key] === choice.value));
+                    button.addEventListener('click', () => setSlfVote(answerer, category, choice.value));
+                    voteChoices.appendChild(button);
+                });
+                row.appendChild(voteChoices);
+            } else if (answerer === online.mySeat) {
+                const note = document.createElement('small');
+                note.textContent = 'Deine Antwort';
+                row.appendChild(note);
+            } else if (!isSlfAnswerChallengeable(answer)) {
+                const note = document.createElement('small');
+                note.textContent = 'Kein Einspruch nötig';
+                row.appendChild(note);
+            } else {
+                const key = slfAnswerKey(answerer, category);
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = `btn-secondary slf-review-toggle${slf.challengeDraft[key] ? ' is-selected' : ''}`;
+                button.textContent = slf.challengeDraft[key] ? 'Einspruch eingelegt' : 'Einspruch';
+                button.disabled = alreadySubmitted || pending;
+                button.setAttribute('aria-pressed', String(Boolean(slf.challengeDraft[key])));
+                button.addEventListener('click', () => toggleSlfChallenge(answerer, category));
+                row.appendChild(button);
+            }
+            card.appendChild(row);
+        });
+        grid.appendChild(card);
+    });
+    syncUnoLobbyPanel();
+}
+
 function renderSlfPanel() {
     const panel = document.getElementById('word-game-panel');
     if (!slf.started) {
@@ -4648,6 +4942,11 @@ function renderSlfPanel() {
     }
     if (slf.phase === 'finished') {
         renderSlfResults(panel);
+        syncUnoLobbyPanel();
+        return;
+    }
+    if (slf.phase === 'review' || slf.phase === 'voting') {
+        renderSlfReviewPanel(panel, slf.phase === 'voting');
         syncUnoLobbyPanel();
         return;
     }
@@ -4715,13 +5014,22 @@ function renderSlfPanel() {
 
 function renderSlfResults(panel) {
     const computedScores = Object.fromEntries(slf.playerIds.map(id => [id, 0]));
+    const hasReviewedValidity = Object.keys(slf.answerValidityByPlayer).length > 0;
+    const challengedAnswers = new Set(getSlfChallenges()
+        .map(challenge => slfAnswerKey(challenge.answerer, challenge.category)));
     const resultRows = slf.categories.map(category => {
         const answers = Object.fromEntries(slf.playerIds.map(id => {
             const value = slf.answersByPlayer[id]?.[category] || '';
-            const valid = value.trim().length > 0
+            const letterMatches = value.trim().length > 0
                 && value.trim().normalize('NFC').slice(0, 1).toLocaleLowerCase('de-DE')
                     === slf.letter.toLocaleLowerCase('de-DE');
-            return [id, { value, valid }];
+            const reviewedValidity = slf.answerValidityByPlayer[id]?.[category];
+            const valid = typeof reviewedValidity === 'boolean' ? reviewedValidity : letterMatches;
+            return [id, {
+                value,
+                valid,
+                challenged: challengedAnswers.has(slfAnswerKey(id, category))
+            }];
         }));
         const ids = slf.playerIds;
         const duplicatePlayers = new Set();
@@ -4731,8 +5039,12 @@ function renderSlfResults(panel) {
             const hasDuplicate = ids.some(otherId => otherId !== id
                 && answers[otherId].valid
                 && answers[otherId].value.trim().normalize('NFC').toLocaleLowerCase('de-DE') === normalized);
-            if (hasDuplicate) duplicatePlayers.add(id);
-            else computedScores[id]++;
+            if (hasDuplicate) {
+                duplicatePlayers.add(id);
+                if (hasReviewedValidity) computedScores[id] += 5;
+            } else {
+                computedScores[id] += hasReviewedValidity ? 10 : 1;
+            }
         });
         return { category, answers, duplicatePlayers };
     });
@@ -4806,9 +5118,12 @@ function renderSlfResults(panel) {
             const value = document.createElement('strong');
             value.textContent = answers[id].value || '—';
             const points = document.createElement('small');
-            points.textContent = !answers[id].valid ? '0 Punkte'
-                : duplicatePlayers.has(id) ? '0 Punkte · gleiche Antwort'
-                    : '1 Punkt';
+            const score = duplicatePlayers.has(id)
+                ? (hasReviewedValidity ? 5 : 0)
+                : (hasReviewedValidity ? 10 : 1);
+            points.textContent = !answers[id].valid
+                ? answers[id].challenged ? '0 Punkte · Einspruch bestätigt' : '0 Punkte'
+                : `${score} Punkte${duplicatePlayers.has(id) ? ' · gleiche Antwort' : ''}${answers[id].challenged ? ' · Einspruch abgelehnt' : ''}`;
             answerRow.append(name, value, points);
             card.appendChild(answerRow);
         });

@@ -829,6 +829,66 @@ html, body {
     margin: 0;
 }
 
+#slf-review-submit {
+    grid-column: 1 / -1;
+}
+
+.slf-review-instructions,
+.slf-review-progress {
+    margin: 0;
+    color: #bdcfca;
+    font-size: 0.84rem;
+}
+
+.slf-review-answer {
+    display: grid;
+    grid-template-columns: minmax(70px, 0.6fr) minmax(0, 1fr);
+    gap: 7px 10px;
+    align-items: center;
+    padding-top: 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.slf-review-answer > span {
+    color: #a7f3d0;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.slf-review-answer > strong {
+    overflow-wrap: anywhere;
+    color: #f8fafc;
+}
+
+.slf-review-answer > small,
+.slf-review-answer > button,
+.slf-vote-choices {
+    grid-column: 2;
+}
+
+.slf-review-answer > small {
+    color: #9fb6b0;
+    font-size: 0.68rem;
+}
+
+.slf-review-toggle.is-selected,
+.slf-vote-choices .is-selected {
+    border-color: #fcd34d;
+    background: rgba(252, 211, 77, 0.16);
+    color: #fde68a;
+}
+
+.slf-vote-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.slf-vote-choices > button {
+    min-height: 34px;
+    padding: 5px 10px;
+}
+
 #slf-submit {
     grid-column: 1 / -1;
 }
