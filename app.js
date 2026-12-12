@@ -219,33 +219,96 @@
         const panel = document.getElementById('uno-lobby-panel');
         if (!panel) return;
         const gameType = hub.gameType;
-        const isCardGame = gameType === 'romme' || gameType === 'maumau';
-        const game = gameType === 'uno'
-            ? uno
-            : isCardGame
-                ? (gameType === 'romme' ? romme : maumau)
-                : gameType === 'slf' ? slf : null;
+        const gameNames = {
+            madn: 'Mensch ärgere dich nicht',
+            muehle: 'Mühle',
+            dame: 'Dame',
+            uno: 'UNO',
+            romme: 'Rommé',
+            maumau: 'Mau-Mau',
+            slf: 'Stadt-Land-Fluss'
+        };
+        let game;
+        let maxPlayers;
+        if (gameType === 'madn') {
+            game = {
+                started: madn.started,
+                hostSeat: madn.hostSeat,
+                players: madn.players.map(player => ({
+                    id: player.id,
+                    name: player.name,
+                    seat: player.id + 1
+                }))
+            };
+            maxPlayers = 4;
+        } else if (gameType === 'muehle' || gameType === 'dame') {
+            const state = gameType === 'muehle' ? muehle : dame;
+            game = {
+                started: state.started,
+                hostSeat: state.hostSeat,
+                players: state.playerIds.map(id => ({
+                    id,
+                    name: state.playerNames[id],
+                    seat: id
+                }))
+            };
+            maxPlayers = 2;
+        } else if (gameType === 'uno' || gameType === 'romme' || gameType === 'maumau') {
+            const state = gameType === 'uno' ? uno : gameType === 'romme' ? romme : maumau;
+            game = {
+                started: state.started,
+                hostSeat: state.hostSeat,
+                players: state.playerIds.map(id => ({
+                    id,
+                    name: state.playerNames[id],
+                    seat: id
+                }))
+            };
+            maxPlayers = 4;
+        } else if (gameType === 'slf') {
+            game = {
+                started: slf.started,
+                hostSeat: slf.hostSeat,
+                players: slf.playerIds.map(id => ({
+                    id,
+                    name: slf.playerNames[id],
+                    seat: id
+                }))
+            };
+            maxPlayers = 6;
+        }
+
         const showLobby = online.active && game && !game.started;
         panel.classList.toggle('hidden', !showLobby);
         if (!showLobby) return;
 
-        const gameName = gameType === 'uno' ? 'UNO' : gameType === 'romme' ? 'Rommé' : gameType === 'maumau' ? 'Mau-Mau' : 'Stadt-Land-Fluss';
-        const maxPlayers = gameType === 'slf' ? 6 : 4;
-        panel.querySelector('h2').textContent = `${gameName}-Warteraum`;
+        const playerCount = game.players.length;
+        panel.querySelector('h2').textContent = `${gameNames[gameType]}-Warteraum`;
+        document.getElementById('uno-lobby-code').textContent = `Raum-Code: ${formatRoomCode(online.roomCode)}`;
         const seats = document.getElementById('uno-lobby-seats');
         const hint = document.getElementById('uno-lobby-hint');
         const start = document.getElementById('uno-lobby-start');
-        seats.textContent = `Beigetreten: ${game.playerIds.map(id => `${normalizeUnoPlayerName(game.playerNames[id], id)} (Platz ${id})`).join(' · ')} · ${game.playerIds.length}/${maxPlayers}`;
-        start.textContent = gameType === 'uno' ? '🃏 Partie starten' : gameType === 'romme' ? '🂡 Partie starten' : gameType === 'maumau' ? '🎴 Partie starten' : '🌍 Spiel mit 6 Runden starten';
+        seats.textContent = `${playerCount}/${maxPlayers} Spieler: ${game.players
+            .map(player => `${normalizeUnoPlayerName(player.name, player.seat)} (Spieler ${player.seat})`)
+            .join(' · ')}`;
+        start.textContent = {
+            madn: '🎲 Partie starten',
+            muehle: '⚪ Partie starten',
+            dame: '👑 Partie starten',
+            uno: '🃏 Partie starten',
+            romme: '🂡 Partie starten',
+            maumau: '🎴 Partie starten',
+            slf: '🌍 Spiel mit 6 Runden starten'
+        }[gameType];
         const isHost = online.mySeat === game.hostSeat;
         const themeHint = gameType === 'slf'
-            ? ` Thema: ${SLF_CATEGORY_PACKS[game.theme || 'classic']?.label || gameName}.`
+            ? ` Thema: ${SLF_CATEGORY_PACKS[slf.theme || 'classic']?.label || gameNames[gameType]}.`
             : '';
         start.classList.toggle('hidden', !isHost);
-        start.disabled = game.playerIds.length < 2 || game.playerIds.length > maxPlayers
-            || (gameType === 'slf' && slf.startPending);
+        start.disabled = playerCount < 2 || playerCount > maxPlayers
+            || onlineStartPending || (gameType === 'slf' && slf.startPending);
         hint.textContent = isHost
-            ? (game.playerIds.length < 2
+            ? (playerCount < 2
                 ? `Warte auf mindestens einen Mitspieler.${themeHint}`
                 : `Du kannst die Partie starten.${themeHint}`)
             : 'Warte, bis der Gastgeber die Partie startet.';
@@ -981,6 +1044,7 @@ const hub = {
 let sbClient = null;
 let onlineSyncTimer = null;
 let lastOnlineVersion = 0;
+let onlineStartPending = false;
 const online = {
     active: false,
     isHost: false,
@@ -1106,6 +1170,8 @@ function buildStatePayload() {
         return {
             gameType: 'madn',
             players: madn.players,
+            started: madn.started,
+            hostSeat: madn.hostSeat,
             currentIdx: madn.currentIdx,
             dice: madn.dice,
             rollsUsed: madn.rollsUsed,
@@ -1119,6 +1185,7 @@ function buildStatePayload() {
             gameType: 'muehle',
             playerIds: muehle.playerIds,
             hostSeat: muehle.hostSeat,
+            started: muehle.started,
             board: muehle.board,
             playerNames: muehle.playerNames,
             turn: muehle.turn,
@@ -1136,6 +1203,7 @@ function buildStatePayload() {
         gameType: 'dame',
         playerIds: dame.playerIds,
         hostSeat: dame.hostSeat,
+        started: dame.started,
         board: dame.board,
         playerNames: dame.playerNames,
         turn: dame.turn,
@@ -1166,6 +1234,7 @@ function applyRemotePayload(payload) {
     } else if (payload.gameType === 'slf') {
         applySlfRemote(payload);
     }
+    syncUnoLobbyPanel();
 }
 
 function applyRemoteCardGame(payload) {
@@ -1497,6 +1566,7 @@ async function createOnlineRoom() {
     logEvent(`🌐 Raum ${formatRoomCode(roomCode)} erstellt.`, '#86efac');
     updateBoardDimensions();
     refreshAllUI();
+    syncUnoLobbyPanel();
     if (gType === 'uno') renderUnoBoard();
     else if (gType === 'romme') renderRommeBoard();
     else if (gType === 'maumau') renderMauMauBoard();
@@ -2424,6 +2494,8 @@ const MADN_DEFS = [
 
 const madn = {
     players: [],
+    started: true,
+    hostSeat: null,
     currentIdx: 0,
     dice: 6,
     rollsUsed: 0,
@@ -2437,12 +2509,14 @@ const madn = {
 
 function canControlMadn(player) {
     if (!player || madn.phase === 'GAME_OVER') return false;
-    if (online.active) return player.id === online.mySeat;
+    if (online.active) return madn.started && player.id === online.mySeat;
     return !player.isAI;
 }
 
 function applyMadnRemote(remote) {
     madn.players = remote.players || [];
+    madn.started = remote.started !== false;
+    madn.hostSeat = remote.hostSeat ?? null;
     madn.currentIdx = remote.currentIdx || 0;
     madn.dice = remote.dice || 6;
     madn.rollsUsed = remote.rollsUsed || 0;
@@ -2894,6 +2968,7 @@ const muehle = {
     playerIds: [1, 2],
     playerNames: { 1: 'Weiß', 2: 'Schwarz' },
     hostSeat: null,
+    started: true,
     turn: 1,
     phase: 'PLACE',
     stage: 'SETZEN',
@@ -2907,7 +2982,7 @@ const muehle = {
 
 function canControlMuehle() {
     if (muehle.phase === 'GAME_OVER') return false;
-    if (online.active) return muehle.turn === online.mySeat;
+    if (online.active) return muehle.started && muehle.turn === online.mySeat;
     return muehle.roles[muehle.turn] === 'human';
 }
 
@@ -2919,6 +2994,7 @@ function applyMuehleRemote(r) {
         2: normalizeUnoPlayerName(r.playerNames?.[2] || MUEHLE_META[2].name, 2)
     };
     muehle.hostSeat = r.hostSeat ?? null;
+    muehle.started = r.started !== false;
     muehle.turn = r.turn || 1;
     muehle.phase = r.phase || 'PLACE';
     muehle.stage = r.stage || 'SETZEN';
@@ -3174,6 +3250,7 @@ const dame = {
     playerIds: [1, 2],
     playerNames: { 1: 'Weiß', 2: 'Schwarz' },
     hostSeat: null,
+    started: true,
     turn: 1,
     phase: 'SELECT_OR_MOVE', // 'SELECT_OR_MOVE' | 'CHAIN_CAPTURE' | 'GAME_OVER'
     roles: { 1: 'human', 2: 'ai_smart' },
@@ -3210,7 +3287,7 @@ function isDameKing(val) {
 
 function canControlDame() {
     if (dame.phase === 'GAME_OVER') return false;
-    if (online.active) return dame.turn === online.mySeat;
+    if (online.active) return dame.started && dame.turn === online.mySeat;
     return dame.roles[dame.turn] === 'human';
 }
 
@@ -3222,6 +3299,7 @@ function applyDameRemote(r) {
         2: normalizeUnoPlayerName(r.playerNames?.[2] || DAME_META[2].name, 2)
     };
     dame.hostSeat = r.hostSeat ?? null;
+    dame.started = r.started !== false;
     dame.turn = r.turn || 1;
     dame.phase = r.phase || 'SELECT_OR_MOVE';
     dame.roles = r.roles || dame.roles;
@@ -3690,6 +3768,8 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         slf.startPending = false;
         slf.renderKey = null;
     } else if (gameType === 'madn') {
+        madn.started = false;
+        madn.hostSeat = mySeat;
         madn.players = [{
             id: mySeat, name: playerNameForSeat, role: 'human', isAI: false, finished: false,
             pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
@@ -3704,6 +3784,7 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
     } else if (gameType === 'muehle') {
         muehle.playerIds = [mySeat];
         muehle.hostSeat = mySeat;
+        muehle.started = false;
         muehle.board = Array(24).fill(0); muehle.turn = 1; muehle.phase = 'PLACE'; muehle.stage = 'SETZEN';
         muehle.unplaced = { 1: 9, 2: 9 }; muehle.roles = { 1: 'human', 2: 'human' };
         muehle.playerNames = { 1: MUEHLE_META[1].name, 2: MUEHLE_META[2].name };
@@ -3712,6 +3793,7 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
     } else {
         dame.playerIds = [mySeat];
         dame.hostSeat = mySeat;
+        dame.started = false;
         dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
         dame.roles = { 1: 'human', 2: 'human' }; dame.selected = null; dame.forcedChainPos = null;
         dame.playerNames = { 1: DAME_META[1].name, 2: DAME_META[2].name };
@@ -3756,6 +3838,7 @@ async function startOnlineUnoGame() {
 }
 
 async function startOnlineCardGame() {
+    if (['madn', 'muehle', 'dame'].includes(hub.gameType)) return startOnlineClassicGame();
     if (hub.gameType === 'uno') return startOnlineUnoGame();
     if (hub.gameType === 'slf') return startOnlineSlfGame();
     if (!online.active || !['romme', 'maumau'].includes(hub.gameType)) return;
@@ -3795,6 +3878,55 @@ async function startOnlineCardGame() {
     refreshAllUI();
     if (hub.gameType === 'romme') renderRommeBoard();
     else renderMauMauBoard();
+}
+
+async function startOnlineClassicGame() {
+    const gameType = hub.gameType;
+    if (!online.active || !['madn', 'muehle', 'dame'].includes(gameType)) return;
+    const isStarted = gameType === 'madn' ? madn.started
+        : gameType === 'muehle' ? muehle.started
+            : dame.started;
+    const hostSeat = gameType === 'madn' ? madn.hostSeat
+        : gameType === 'muehle' ? muehle.hostSeat
+            : dame.hostSeat;
+    if (isStarted || online.mySeat !== hostSeat) return;
+
+    await syncOnlineStateNow();
+    if (!online.active) return;
+    const currentStarted = gameType === 'madn' ? madn.started
+        : gameType === 'muehle' ? muehle.started
+            : dame.started;
+    const currentHostSeat = gameType === 'madn' ? madn.hostSeat
+        : gameType === 'muehle' ? muehle.hostSeat
+            : dame.hostSeat;
+    const playerCount = gameType === 'madn' ? madn.players.length
+        : gameType === 'muehle' ? muehle.playerIds.length
+            : dame.playerIds.length;
+    if (currentStarted || online.mySeat !== currentHostSeat) return;
+    if (playerCount < 2) {
+        document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
+        return;
+    }
+
+    onlineStartPending = true;
+    syncUnoLobbyPanel();
+    try {
+        const { data, error } = await sbClient.rpc('start_online_game', {
+            p_room_code: online.roomCode,
+            p_host_seat: online.mySeat
+        });
+        if (error || !data || !data.state) {
+            showOnlineError(error ? error.message : 'Die Partie konnte nicht gestartet werden.');
+            return;
+        }
+        lastOnlineVersion = data.version;
+        applyRemotePayload(data.state);
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    } finally {
+        onlineStartPending = false;
+        syncUnoLobbyPanel();
+    }
 }
 
 async function startOnlineSlfGame() {
@@ -4056,6 +4188,8 @@ function startLocalGame() {
     lastOnlineVersion = 0;
 
     if (gType === 'madn') {
+        madn.started = true;
+        madn.hostSeat = null;
         const list = [];
         for (let i = 0; i < 4; i++) {
             const role = document.getElementById(`slot-role-${i}`).value;
@@ -4089,6 +4223,9 @@ function startLocalGame() {
         requestScreenWakeLock();
         beginMadnTurn();
     } else if (gType === 'muehle') {
+        muehle.playerIds = [1, 2];
+        muehle.hostSeat = null;
+        muehle.started = true;
         muehle.board = Array(24).fill(0); muehle.turn = 1; muehle.phase = 'PLACE'; muehle.stage = 'SETZEN';
         muehle.unplaced = { 1: 9, 2: 9 };
         muehle.roles = {
@@ -4185,6 +4322,8 @@ function startLocalGame() {
             scheduleMauMauAI();
         }
     } else {
+        dame.started = true;
+        dame.hostSeat = null;
         dame.board = createInitialDameBoard(); dame.turn = 1; dame.phase = 'SELECT_OR_MOVE';
         dame.roles = {
             1: document.getElementById('slot-role-1').value,
