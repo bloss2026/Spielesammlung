@@ -1575,7 +1575,6 @@ async function syncOnlineStateNow() {
     if (!online.active || !sbClient || !online.roomCode) return;
     const requestRevision = onlineStateRevision;
     const requestRoomCode = online.roomCode;
-    const requestDuringMadnMove = hub.gameType === 'madn' && madn.phase === 'MOVING';
     try {
         const result = hub.gameType === 'battleship'
             ? await sbClient.rpc('get_battleship_game', {
@@ -1594,7 +1593,7 @@ async function syncOnlineStateNow() {
             return;
         }
         if (data.version > lastOnlineVersion && data.state && requestRevision === onlineStateRevision) {
-            if (requestDuringMadnMove || (hub.gameType === 'madn' && madn.phase === 'MOVING')) return;
+            if (hub.gameType === 'madn' && madn.phase === 'MOVING') return;
             lastOnlineVersion = data.version;
             applyRemotePayload(data.state);
         }
