@@ -1,9 +1,10 @@
-const CACHE_NAME = 'boardgame-hub-pwa-v39';
+const CACHE_NAME = 'boardgame-hub-pwa-v40';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './icon.svg',
   './three.min.js',
   './madn3d.js',
   './manifest.json',
