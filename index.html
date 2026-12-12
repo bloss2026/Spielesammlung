@@ -242,6 +242,42 @@
                     </div>
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'slf')"><span aria-hidden="true">☆</span></button>
                 </article>
+
+                <article class="game-card" data-game-id="memory" data-game-category="cards">
+                    <button class="game-card-select" type="button" aria-label="Memory auswählen" onclick="openGameSetup('memory', 'local')"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">🧠</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Memory</h2>
+                                <div class="game-card-meta">2–4 Spieler • 12 Paare</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Merke dir die Karten und sammle mit gefundenen Paaren die meisten Punkte.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'memory')"><span aria-hidden="true">☆</span></button>
+                </article>
+
+                <article class="game-card" data-game-id="wordchain" data-game-category="word">
+                    <button class="game-card-select" type="button" aria-label="Wortkette auswählen" onclick="openGameSetup('wordchain', 'local')"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">🔤</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Wortkette</h2>
+                                <div class="game-card-meta">2–4 Spieler • Wörterbuchprüfung</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Finde ein deutsches Wort, das mit dem letzten Buchstaben des vorherigen Wortes beginnt.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'wordchain')"><span aria-hidden="true">☆</span></button>
+                </article>
             </div>
         </section>
 
@@ -282,6 +318,11 @@
                     <div class="wood-board-inner">
                         <canvas id="gameCanvas"></canvas>
                         <canvas id="madn3dCanvas" class="hidden" aria-label="Dreidimensionales Spielbrett" title="Ziehen zum Drehen, Mausrad zum Zoomen"></canvas>
+                        <div id="uno-call-panel" class="uno-call-panel hidden" role="status" aria-live="polite">
+                            <span id="uno-call-message"></span>
+                            <button id="uno-say-button" type="button" class="btn-primary-lg" onclick="callUno()">UNO!</button>
+                            <button id="uno-catch-button" type="button" class="btn-secondary" onclick="catchUno()">UNO melden (+2)</button>
+                        </div>
                         <section id="uno-lobby-panel" class="uno-lobby-panel hidden" aria-live="polite">
                             <h2>UNO-Warteraum</h2>
                             <p id="uno-lobby-code" class="uno-lobby-code"></p>

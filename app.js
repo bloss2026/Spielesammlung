@@ -138,6 +138,8 @@
         uno.activeColor = uno.discard[0].color;
         uno.turn = firstTurn;
         uno.direction = 1;
+        uno.unoCallPendingSeat = null;
+        uno.unoCalledSeat = null;
         uno.pendingWildIndex = null;
         uno.winner = null;
         uno.started = true;
@@ -155,6 +157,8 @@
         uno.turn = hostSeat;
         uno.direction = 1;
         uno.activeColor = null;
+        uno.unoCallPendingSeat = null;
+        uno.unoCalledSeat = null;
         uno.roles = { [hostSeat]: 'human' };
         uno.pendingWildIndex = null;
         uno.winner = null;
@@ -209,6 +213,65 @@
         renderUnoBoard();
     }
 
+    function syncUnoCallPanel() {
+        const panel = document.getElementById('uno-call-panel');
+        const message = document.getElementById('uno-call-message');
+        const sayButton = document.getElementById('uno-say-button');
+        const catchButton = document.getElementById('uno-catch-button');
+        if (!panel || !message || !sayButton || !catchButton) return;
+
+        const pendingSeat = uno.unoCallPendingSeat;
+        const calledSeat = uno.unoCalledSeat;
+        const seat = pendingSeat || calledSeat;
+        if (!uno.started || uno.winner || !seat || (uno.hands[seat] || []).length !== 1) {
+            panel.classList.add('hidden');
+            return;
+        }
+
+        panel.classList.remove('hidden');
+        const name = normalizeUnoPlayerName(uno.playerNames[seat], seat);
+        const canCatch = pendingSeat
+            && (online.active ? online.mySeat !== pendingSeat : uno.turn !== pendingSeat);
+        sayButton.classList.toggle('hidden', !pendingSeat || (online.active && online.mySeat !== pendingSeat));
+        catchButton.classList.toggle('hidden', !canCatch);
+        message.textContent = pendingSeat
+            ? `${name} hat noch kein UNO gerufen.`
+            : `${name} hat UNO gerufen.`;
+    }
+
+    function callUno() {
+        const seat = uno.unoCallPendingSeat;
+        if (!seat || uno.unoCalledSeat || (online.active && online.mySeat !== seat)
+            || (uno.hands[seat] || []).length !== 1) return;
+
+        uno.unoCallPendingSeat = null;
+        uno.unoCalledSeat = seat;
+        logEvent(`${normalizeUnoPlayerName(uno.playerNames[seat], seat)} ruft UNO!`, '#fcd34d');
+        refreshAllUI();
+        renderUnoBoard();
+        pushOnlineState();
+    }
+
+    function catchUno() {
+        const seat = uno.unoCallPendingSeat;
+        if (!seat || (online.active ? online.mySeat === seat : uno.turn === seat)
+            || (uno.hands[seat] || []).length !== 1) return;
+
+        let drawnCount = 0;
+        for (let i = 0; i < 2; i++) {
+            const card = takeUnoCardFromStock();
+            if (!card) break;
+            uno.hands[seat].push(card);
+            drawnCount++;
+        }
+        uno.unoCallPendingSeat = null;
+        uno.unoCalledSeat = null;
+        logEvent(`${normalizeUnoPlayerName(uno.playerNames[seat], seat)} wurde erwischt und zieht ${drawnCount} Karten.`, '#fcd34d');
+        refreshAllUI();
+        renderUnoBoard();
+        pushOnlineState();
+    }
+
     function getUnoVisibleHand() {
         const seat = online.active ? online.mySeat : uno.turn;
         if (!online.active && (uno.roles[seat] !== 'human' || isUnoHandoffPending())) return [];
@@ -229,7 +292,9 @@
             slf: 'Stadt-Land-Fluss',
             connect4: 'Vier gewinnt',
             kniffel: 'Kniffel',
-            battleship: 'Schiffe versenken'
+            battleship: 'Schiffe versenken',
+            memory: 'Memory',
+            wordchain: 'Wortkette'
         };
         let game;
         let maxPlayers;
@@ -279,8 +344,12 @@
                 }))
             };
             maxPlayers = 6;
-        } else if (gameType === 'connect4' || gameType === 'kniffel' || gameType === 'battleship') {
-            const state = gameType === 'connect4' ? connect4 : gameType === 'kniffel' ? kniffel : battleship;
+        } else if (gameType === 'connect4' || gameType === 'kniffel' || gameType === 'battleship'
+            || gameType === 'memory' || gameType === 'wordchain') {
+            const state = gameType === 'connect4' ? connect4
+                : gameType === 'kniffel' ? kniffel
+                    : gameType === 'battleship' ? battleship
+                        : gameType === 'memory' ? memory : wordchain;
             game = {
                 started: state.started,
                 hostSeat: state.hostSeat,
@@ -291,6 +360,7 @@
                 }))
             };
             maxPlayers = gameType === 'kniffel' ? 4 : 2;
+            if (gameType === 'memory' || gameType === 'wordchain') maxPlayers = 4;
         }
 
         const showLobby = online.active && game && !game.started;
@@ -316,7 +386,9 @@
             slf: '🌍 Spiel mit 6 Runden starten',
             connect4: '🔴 Partie starten',
             kniffel: '🎲 Partie starten',
-            battleship: '🚢 Partie starten'
+            battleship: '🚢 Partie starten',
+            memory: '🧠 Partie starten',
+            wordchain: '🔤 Partie starten'
         }[gameType];
         const isHost = online.mySeat === game.hostSeat;
         const themeHint = gameType === 'slf'
@@ -362,6 +434,7 @@
 
         const handoffPanel = document.getElementById('uno-handoff-panel');
         handoffPanel.classList.toggle('hidden', !handoffPending);
+        syncUnoCallPanel();
         if (handoffPending) {
             document.getElementById('uno-handoff-player').textContent =
                 `${normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn)} ist am Zug`;
@@ -1168,6 +1241,37 @@ function buildStatePayload() {
             winner: battleship.winner
         };
     }
+    if (hub.gameType === 'memory') {
+        return {
+            gameType: 'memory',
+            playerIds: memory.playerIds,
+            playerNames: memory.playerNames,
+            cards: memory.cards,
+            revealed: memory.revealed,
+            matched: memory.matched,
+            scoresByPlayer: memory.scoresByPlayer,
+            turn: memory.turn,
+            pendingResolve: memory.pendingResolve,
+            resolveAt: memory.resolveAt,
+            started: memory.started,
+            hostSeat: memory.hostSeat,
+            winnerIds: memory.winnerIds
+        };
+    }
+    if (hub.gameType === 'wordchain') {
+        return {
+            gameType: 'wordchain',
+            playerIds: wordchain.playerIds,
+            playerNames: wordchain.playerNames,
+            words: wordchain.words,
+            scoresByPlayer: wordchain.scoresByPlayer,
+            consecutivePasses: wordchain.consecutivePasses,
+            turn: wordchain.turn,
+            started: wordchain.started,
+            hostSeat: wordchain.hostSeat,
+            winnerIds: wordchain.winnerIds
+        };
+    }
     if (hub.gameType === 'uno') {
         return {
             gameType: 'uno',
@@ -1179,6 +1283,8 @@ function buildStatePayload() {
             turn: uno.turn,
             direction: uno.direction,
             activeColor: uno.activeColor,
+            unoCallPendingSeat: uno.unoCallPendingSeat,
+            unoCalledSeat: uno.unoCalledSeat,
             roles: uno.roles,
             started: uno.started,
             hostSeat: uno.hostSeat,
@@ -1298,6 +1404,10 @@ function applyRemotePayload(payload) {
         applyRemoteCardGame(payload);
     } else if (payload.gameType === 'slf') {
         applySlfRemote(payload);
+    } else if (payload.gameType === 'memory') {
+        applyMemoryRemote(payload);
+    } else if (payload.gameType === 'wordchain') {
+        applyWordchainRemote(payload);
     }
     if (['madn', 'muehle', 'dame'].includes(payload.gameType)) {
         refreshAllUI();
@@ -1305,7 +1415,7 @@ function applyRemotePayload(payload) {
         else if (payload.gameType === 'muehle') renderMuehleBoard();
         else renderDameBoard();
     }
-    if (['connect4', 'kniffel', 'battleship'].includes(payload.gameType)) {
+    if (['connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(payload.gameType)) {
         refreshAllUI();
         renderActiveBoard();
         if (payload.gameType === 'kniffel' && kniffel.winner !== null) {
@@ -1519,9 +1629,13 @@ function applyUnoRemote(payload) {
             && Array.isArray(payload.stock) && Array.isArray(payload.discard) && payload.discard.length > 0
             && payload.roles && typeof payload.roles === 'object'
             && ['Rot', 'Blau', 'Gelb', 'Grün'].includes(payload.activeColor);
+    const hasValidUnoCallState = (payload.unoCallPendingSeat == null || playerIds.includes(payload.unoCallPendingSeat))
+        && (payload.unoCalledSeat == null || playerIds.includes(payload.unoCalledSeat))
+        && !(payload.unoCallPendingSeat != null && payload.unoCalledSeat != null);
     if (!hasValidSeats || !hasValidState || !playerIds.includes(payload.turn)
         || (payload.direction !== 1 && payload.direction !== -1)
-        || (payload.hostSeat !== null && !playerIds.includes(payload.hostSeat))) {
+        || (payload.hostSeat !== null && !playerIds.includes(payload.hostSeat))
+        || !hasValidUnoCallState) {
         showOnlineError('Der UNO-Raum enthält einen ungültigen Spielzustand.');
         return;
     }
@@ -1537,6 +1651,8 @@ function applyUnoRemote(payload) {
     uno.turn = payload.turn;
     uno.direction = payload.direction;
     uno.activeColor = payload.activeColor || null;
+    uno.unoCallPendingSeat = payload.unoCallPendingSeat ?? null;
+    uno.unoCalledSeat = payload.unoCalledSeat ?? null;
     uno.roles = payload.roles;
     uno.started = payload.started;
     uno.hostSeat = payload.hostSeat;
@@ -1674,6 +1790,8 @@ async function createOnlineRoom() {
     else if (gType === 'connect4') renderConnect4Panel();
     else if (gType === 'kniffel') renderKniffelPanel();
     else if (gType === 'battleship') renderBattleshipPanel();
+    else if (gType === 'memory') renderMemoryPanel();
+    else if (gType === 'wordchain') renderWordchainPanel();
 }
 
 async function joinOnlineRoom() {
@@ -1875,6 +1993,24 @@ const GAME_INFO = {
             '<p><strong>Themen:</strong> Wähle zwischen klassischen Kategorien oder Musik.</p>',
             '<p><strong>Punkte:</strong> Eine gültige, einzigartige Antwort bringt 10 Punkte. Haben mehrere Spieler dieselbe gültige Antwort, gibt es je 5 Punkte. Falsche, leere oder bei einem Einspruch nicht bestätigte Antworten bringen 0 Punkte.</p>'
         ]
+    },
+    memory: {
+        title: 'Memory',
+        icon: '🧠',
+        rules: [
+            '<p><strong>Ziel:</strong> Finde möglichst viele gleiche Kartenpaare.</p>',
+            '<p><strong>Zug:</strong> Decke zwei Karten auf. Bei einem Paar bekommst du einen Punkt und bist erneut am Zug. Sonst werden die Karten wieder verdeckt und der nächste Spieler ist dran.</p>',
+            '<p><strong>Spielende:</strong> Wenn alle 12 Paare gefunden wurden, gewinnt der Spieler mit den meisten Paaren.</p>'
+        ]
+    },
+    wordchain: {
+        title: 'Wortkette',
+        icon: '🔤',
+        rules: [
+            '<p><strong>Zug:</strong> Nenne ein deutsches Wort, das mit dem letzten Buchstaben des vorherigen Wortes beginnt. Das erste Wort ist frei wählbar.</p>',
+            '<p><strong>Wörterbuch:</strong> Jedes Wort wird im deutschen Wiktionary geprüft. Bereits verwendete Wörter sind nicht erlaubt.</p>',
+            '<p><strong>Spielende:</strong> Ein passendes Wort bringt einen Punkt. Drei Pässe in Folge beenden das Spiel; die meisten gültigen Wörter gewinnen. Bei Gleichstand gibt es mehrere Gewinner. Für die Wörterbuchprüfung ist eine Internetverbindung erforderlich.</p>'
+        ]
     }
 };
 
@@ -2074,6 +2210,37 @@ const battleship = {
 };
 let battleshipPlayerToken = null;
 
+const MEMORY_SYMBOLS = ['🍎', '🚀', '🐱', '🌈', '⚽', '🎈', '🦋', '🍀', '🐸', '⭐', '🎵', '🍉'];
+const memory = {
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
+    cards: [],
+    revealed: [],
+    matched: [],
+    scoresByPlayer: {},
+    turn: 1,
+    pendingResolve: false,
+    resolveAt: null,
+    resolveTimer: null,
+    started: true,
+    hostSeat: null,
+    winnerIds: []
+};
+
+const wordchain = {
+    playerIds: [1, 2],
+    playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
+    words: [],
+    scoresByPlayer: {},
+    consecutivePasses: 0,
+    turn: 1,
+    started: true,
+    hostSeat: null,
+    winnerIds: [],
+    notice: '',
+    checking: false
+};
+
 const uno = {
     hands: { 1: [], 2: [] },
     stock: [],
@@ -2082,6 +2249,8 @@ const uno = {
     playerIds: [1, 2],
     playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
     direction: 1,
+    unoCallPendingSeat: null,
+    unoCalledSeat: null,
     roles: { 1: 'human', 2: 'ai_easy' },
     winner: null,
     started: true,
@@ -2192,6 +2361,8 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false } = {}) {
     }
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = null;
+    if (memory.resolveTimer) clearTimeout(memory.resolveTimer);
+    memory.resolveTimer = null;
     if (slf.timerId) clearInterval(slf.timerId);
     slf.timerId = null;
     slf.timerRoundKey = null;
@@ -2233,7 +2404,7 @@ function enterGameView() {
     const isMadn = hub.gameType === 'madn';
     const is3dGame = ['madn', 'muehle', 'dame'].includes(hub.gameType);
     const isClassic3dGame = ['muehle', 'dame'].includes(hub.gameType);
-    const isExtraGame = ['connect4', 'kniffel', 'battleship'].includes(hub.gameType);
+    const isExtraGame = ['connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(hub.gameType);
     const gameView = document.getElementById('game-view');
     recordRecentlyPlayed(hub.gameType);
     document.getElementById('home-view').classList.add('hidden');
@@ -2353,7 +2524,7 @@ function openGameSetup(gameType, tab = 'local') {
     hub.setupGameType = gameType;
     const info = GAME_INFO[gameType];
     const onlineOnly = gameType === 'slf';
-    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship'].includes(gameType);
+    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(gameType);
     document.getElementById('tab-btn-local').classList.toggle('hidden', onlineOnly);
     document.getElementById('tab-btn-online').classList.toggle('hidden', !onlineSupported);
     if (onlineOnly) tab = 'online';
@@ -2362,7 +2533,11 @@ function openGameSetup(gameType, tab = 'local') {
     document.getElementById('setup-game-title').textContent = `${info.icon} ${info.title}`;
     document.querySelector('.modal-header-center .modal-sub').textContent = onlineOnly
         ? 'Stadt-Land-Fluss wird online mit 2 bis 6 Spielern und 6 Runden gespielt. Erstelle einen Raum oder tritt bei.'
-        : 'Wähle Lokal/KI oder erstelle bzw. betrete einen Supabase-Raum.';
+        : gameType === 'memory'
+            ? 'Spiele Memory lokal mit 2 bis 4 Personen an einem Gerät oder online per Raum-Code.'
+            : gameType === 'wordchain'
+                ? 'Spiele Wortkette lokal oder online mit 2 bis 4 Personen. Die Wörterbuchprüfung benötigt Internet.'
+                : 'Wähle Lokal/KI oder erstelle bzw. betrete einen Supabase-Raum.';
     document.getElementById('setup-error').classList.add('hidden');
     document.getElementById('online-status-msg').textContent = '';
     document.getElementById('online-room-discovery').classList.add('hidden');
@@ -2378,12 +2553,15 @@ function openGameSetup(gameType, tab = 'local') {
                 + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
             : gameType === 'slf'
                 ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql und SlfSixPlayerRoundsMigration.sql noch SlfManualReviewMigration.sql aus.'
-                : ['connect4', 'kniffel', 'battleship'].includes(gameType)
-                    ? 'Für bestehende Supabase-Installationen muss AdditionalGamesMigration.sql in Supabase ausgeführt werden.'
+                : ['memory', 'wordchain'].includes(gameType)
+                    ? 'Für neue Online-Spieltypen müssen OnlinePlayerAssignmentMigration.sql, AdditionalGamesMigration.sql und SingleOpenOnlineRoomMigration.sql in dieser Reihenfolge ausgeführt werden.'
+                    : ['connect4', 'kniffel', 'battleship'].includes(gameType)
+                        ? 'Für bestehende Supabase-Installationen muss AdditionalGamesMigration.sql in Supabase ausgeführt werden.'
             : '';
     document.getElementById('online-setup-note').textContent = [
         'Für automatische Spielerzuweisung muss OnlinePlayerAssignmentMigration.sql in Supabase ausgeführt sein.',
         'Für die Erkennung und Begrenzung offener Räume muss SingleOpenOnlineRoomMigration.sql ausgeführt sein.',
+        gameType === 'wordchain' ? 'Die Wortprüfung nutzt das deutsche Wiktionary und benötigt eine Internetverbindung.' : '',
         gameMigrationNote
     ].filter(Boolean).join(' ');
 
@@ -2453,6 +2631,17 @@ function openGameSetup(gameType, tab = 'local') {
                     </select>
                 </div>`;
         }).join('');
+    } else if (gameType === 'memory' || gameType === 'wordchain') {
+        slotsEl.innerHTML = `
+            <label class="online-field">
+                <span>Spielerzahl</span>
+                <select id="shared-game-player-count" class="ui-select" onchange="renderSharedGameSetupSlots()">
+                    <option value="2">2 Spieler</option><option value="3">3 Spieler</option>
+                    <option value="4" selected>4 Spieler</option>
+                </select>
+            </label>
+            <div id="shared-game-player-names" class="slot-stack"></div>`;
+        renderSharedGameSetupSlots();
     } else if (gameType === 'tic') {
         const labels = ['Spieler 1', 'Spieler 2'];
         slotsEl.innerHTML = `
@@ -2530,6 +2719,17 @@ function openGameSetup(gameType, tab = 'local') {
 function renderKniffelSetupSlots() {
     const count = Number(document.getElementById('kniffel-player-count')?.value || 4);
     const container = document.getElementById('kniffel-player-names');
+    if (!container) return;
+    container.innerHTML = Array.from({ length: count }, (_, index) => {
+        const seat = index + 1;
+        return `<label class="online-field"><span>Spieler ${seat}</span>
+            <input id="slot-name-${seat}" type="text" maxlength="20" value="Spieler ${seat}" class="ui-input" aria-label="Name Spieler ${seat}"></label>`;
+    }).join('');
+}
+
+function renderSharedGameSetupSlots() {
+    const count = Number(document.getElementById('shared-game-player-count')?.value || 4);
+    const container = document.getElementById('shared-game-player-names');
     if (!container) return;
     container.innerHTML = Array.from({ length: count }, (_, index) => {
         const seat = index + 1;
@@ -2671,7 +2871,7 @@ let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
 function updateBoardDimensions() {
     if (!boardWrapper || !boardSquare || hub.view !== 'GAME') return;
     const rect = boardWrapper.getBoundingClientRect();
-    if (['uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship'].includes(hub.gameType)) {
+    if (['uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(hub.gameType)) {
         boardSquare.style.width = `${Math.floor(rect.width)}px`;
         boardSquare.style.height = `${Math.floor(rect.height)}px`;
     } else {
@@ -2755,6 +2955,8 @@ function renderActiveBoard() {
     else if (hub.gameType === 'connect4') renderConnect4Panel();
     else if (hub.gameType === 'kniffel') renderKniffelPanel();
     else if (hub.gameType === 'battleship') renderBattleshipPanel();
+    else if (hub.gameType === 'memory') renderMemoryPanel();
+    else if (hub.gameType === 'wordchain') renderWordchainPanel();
     else if (hub.gameType === 'uno') renderUnoBoard();
     else if (hub.gameType === 'romme') renderRommeBoard();
     else if (hub.gameType === 'maumau') renderMauMauBoard();
@@ -2802,6 +3004,83 @@ function applyBattleshipRemote(payload) {
     }
     if (Array.isArray(payload.shotsByMe)) battleship.shotsByMe = payload.shotsByMe;
     if (Array.isArray(payload.incomingShots)) battleship.incomingShots = payload.incomingShots;
+}
+
+function getValidOnlineSeats(playerIds) {
+    return Array.isArray(playerIds)
+        && playerIds.length >= 1
+        && playerIds.length <= 4
+        && playerIds.every(id => Number.isInteger(id) && id >= 1 && id <= 4)
+        && new Set(playerIds).size === playerIds.length;
+}
+
+function applyMemoryRemote(payload) {
+    if (!getValidOnlineSeats(payload.playerIds)
+        || !payload.playerNames || typeof payload.playerNames !== 'object'
+        || !Array.isArray(payload.cards)
+        || !Array.isArray(payload.revealed)
+        || !Array.isArray(payload.matched)
+        || !payload.scoresByPlayer || typeof payload.scoresByPlayer !== 'object'
+        || !payload.playerIds.includes(payload.turn)
+        || (payload.hostSeat !== null && !payload.playerIds.includes(payload.hostSeat))
+        || !Array.isArray(payload.winnerIds)
+        || !payload.winnerIds.every(id => payload.playerIds.includes(id))
+        || (payload.started && (payload.cards.length !== MEMORY_SYMBOLS.length * 2
+            || payload.cards.some(card => !MEMORY_SYMBOLS.includes(card))))
+        || payload.revealed.some(index => !Number.isInteger(index) || index < 0 || index >= payload.cards.length)
+        || payload.matched.some(index => !Number.isInteger(index) || index < 0 || index >= payload.cards.length)
+        || (payload.pendingResolve && payload.revealed.length !== 2)) {
+        showOnlineError('Der Memory-Raum enthält einen ungültigen Spielzustand.');
+        return;
+    }
+
+    memory.playerIds = payload.playerIds;
+    memory.playerNames = Object.fromEntries(payload.playerIds.map(id => [
+        id,
+        normalizeUnoPlayerName(payload.playerNames[id], id)
+    ]));
+    memory.cards = payload.cards;
+    memory.revealed = payload.revealed;
+    memory.matched = payload.matched;
+    memory.scoresByPlayer = payload.scoresByPlayer;
+    memory.turn = payload.turn;
+    memory.pendingResolve = payload.pendingResolve === true;
+    memory.resolveAt = Number.isFinite(payload.resolveAt) ? payload.resolveAt : null;
+    memory.started = payload.started === true;
+    memory.hostSeat = payload.hostSeat ?? null;
+    memory.winnerIds = payload.winnerIds;
+    scheduleMemoryResolve();
+}
+
+function applyWordchainRemote(payload) {
+    if (!getValidOnlineSeats(payload.playerIds)
+        || !payload.playerNames || typeof payload.playerNames !== 'object'
+        || !Array.isArray(payload.words)
+        || !payload.scoresByPlayer || typeof payload.scoresByPlayer !== 'object'
+        || !Number.isInteger(payload.consecutivePasses) || payload.consecutivePasses < 0
+        || !payload.playerIds.includes(payload.turn)
+        || (payload.hostSeat !== null && !payload.playerIds.includes(payload.hostSeat))
+        || !Array.isArray(payload.winnerIds)
+        || !payload.winnerIds.every(id => payload.playerIds.includes(id))
+        || payload.words.some(entry => !entry || !payload.playerIds.includes(entry.seat)
+            || typeof entry.word !== 'string' || !/^[a-zäöüß]{2,30}$/i.test(entry.word))) {
+        showOnlineError('Der Wortketten-Raum enthält einen ungültigen Spielzustand.');
+        return;
+    }
+
+    wordchain.playerIds = payload.playerIds;
+    wordchain.playerNames = Object.fromEntries(payload.playerIds.map(id => [
+        id,
+        normalizeUnoPlayerName(payload.playerNames[id], id)
+    ]));
+    wordchain.words = payload.words;
+    wordchain.scoresByPlayer = payload.scoresByPlayer;
+    wordchain.consecutivePasses = payload.consecutivePasses;
+    wordchain.turn = payload.turn;
+    wordchain.started = payload.started === true;
+    wordchain.hostSeat = payload.hostSeat ?? null;
+    wordchain.winnerIds = payload.winnerIds;
+    wordchain.notice = '';
 }
 
 function checkConnect4Winner(board, position, seat) {
@@ -3150,6 +3429,292 @@ function renderBattleshipPanel() {
     });
     panel.querySelectorAll('[data-shot]').forEach(button => button.addEventListener('click', () =>
         fireBattleshipShot(Number(button.dataset.shot))));
+}
+
+function initializeMemoryGame(playerIds, playerNames, hostSeat = null, started = true) {
+    if (memory.resolveTimer) clearTimeout(memory.resolveTimer);
+    memory.resolveTimer = null;
+    memory.playerIds = [...playerIds];
+    memory.playerNames = { ...playerNames };
+    memory.cards = started ? shuffleValues([...MEMORY_SYMBOLS, ...MEMORY_SYMBOLS]) : [];
+    memory.revealed = [];
+    memory.matched = [];
+    memory.scoresByPlayer = Object.fromEntries(playerIds.map(id => [id, 0]));
+    memory.turn = playerIds[0];
+    memory.pendingResolve = false;
+    memory.resolveAt = null;
+    memory.started = started;
+    memory.hostSeat = hostSeat;
+    memory.winnerIds = [];
+}
+
+function initializeWordchainGame(playerIds, playerNames, hostSeat = null, started = true) {
+    wordchain.playerIds = [...playerIds];
+    wordchain.playerNames = { ...playerNames };
+    wordchain.words = [];
+    wordchain.scoresByPlayer = Object.fromEntries(playerIds.map(id => [id, 0]));
+    wordchain.consecutivePasses = 0;
+    wordchain.turn = playerIds[0];
+    wordchain.started = started;
+    wordchain.hostSeat = hostSeat;
+    wordchain.winnerIds = [];
+    wordchain.notice = '';
+    wordchain.checking = false;
+}
+
+function shuffleValues(values) {
+    for (let index = values.length - 1; index > 0; index--) {
+        const otherIndex = Math.floor(Math.random() * (index + 1));
+        [values[index], values[otherIndex]] = [values[otherIndex], values[index]];
+    }
+    return values;
+}
+
+function getNextPlayerId(playerIds, playerId) {
+    const index = playerIds.indexOf(playerId);
+    return playerIds[(index + 1) % playerIds.length];
+}
+
+function getTopScorePlayers(playerIds, scoresByPlayer) {
+    const highScore = Math.max(...playerIds.map(id => Number(scoresByPlayer[id]) || 0));
+    return playerIds.filter(id => (Number(scoresByPlayer[id]) || 0) === highScore);
+}
+
+function canPlayMemoryTurn() {
+    return memory.started
+        && !memory.pendingResolve
+        && memory.winnerIds.length === 0
+        && (!online.active || online.mySeat === memory.turn);
+}
+
+function playMemoryCard(index) {
+    if (!canPlayMemoryTurn() || !Number.isInteger(index)
+        || index < 0 || index >= memory.cards.length
+        || memory.matched.includes(index) || memory.revealed.includes(index)) return;
+
+    memory.revealed.push(index);
+    if (memory.revealed.length === 2) {
+        const [first, second] = memory.revealed;
+        if (memory.cards[first] === memory.cards[second]) {
+            memory.matched.push(first, second);
+            memory.scoresByPlayer[memory.turn] = (memory.scoresByPlayer[memory.turn] || 0) + 1;
+            memory.revealed = [];
+            if (memory.matched.length === memory.cards.length) {
+                memory.winnerIds = getTopScorePlayers(memory.playerIds, memory.scoresByPlayer);
+            }
+        } else {
+            memory.pendingResolve = true;
+            memory.resolveAt = Date.now() + 1100;
+            scheduleMemoryResolve();
+        }
+    }
+
+    refreshAllUI();
+    renderMemoryPanel();
+    if (online.active) pushOnlineState();
+}
+
+function scheduleMemoryResolve() {
+    if (memory.resolveTimer) clearTimeout(memory.resolveTimer);
+    memory.resolveTimer = null;
+    if (!memory.pendingResolve || memory.revealed.length !== 2) return;
+    const delay = Math.max(0, (memory.resolveAt || Date.now() + 800) - Date.now());
+    memory.resolveTimer = window.setTimeout(resolveMemoryMismatch, delay);
+}
+
+function resolveMemoryMismatch() {
+    memory.resolveTimer = null;
+    if (!memory.pendingResolve || memory.revealed.length !== 2
+        || (online.active && online.mySeat !== memory.hostSeat)) return;
+    memory.revealed = [];
+    memory.pendingResolve = false;
+    memory.resolveAt = null;
+    memory.turn = getNextPlayerId(memory.playerIds, memory.turn);
+    refreshAllUI();
+    renderMemoryPanel();
+    if (online.active) pushOnlineState();
+}
+
+const wiktionaryLookupCache = new Map();
+
+async function isGermanWiktionaryWord(word) {
+    const normalized = word.toLocaleLowerCase('de-DE');
+    if (wiktionaryLookupCache.has(normalized)) return wiktionaryLookupCache.get(normalized);
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+    try {
+        const url = `https://de.wiktionary.org/w/api.php?action=query&format=json&redirects=1&prop=categories&cllimit=max&titles=${encodeURIComponent(word)}&origin=*`;
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(`Wiktionary antwortete mit HTTP ${response.status}.`);
+        const result = await response.json();
+        const pages = result && !result.error && result.query && result.query.pages;
+        if (!pages || typeof pages !== 'object') {
+            throw new Error('Wiktionary hat eine ungültige Antwort zurückgegeben.');
+        }
+        const page = Object.values(pages)[0];
+        if (!page || typeof page !== 'object') {
+            throw new Error('Wiktionary hat keine Wortseite zurückgegeben.');
+        }
+        const isWord = Boolean(page
+            && !Object.prototype.hasOwnProperty.call(page, 'missing')
+            && Array.isArray(page.categories)
+            && page.categories.some(category => category.title === 'Kategorie:Deutsch'
+                || /\(Deutsch\)$/.test(category.title)));
+        wiktionaryLookupCache.set(normalized, isWord);
+        return isWord;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+function normalizeWordchainLetter(letter) {
+    return letter.toLocaleLowerCase('de-DE').replace(/[äöüß]/g, character => ({
+        ä: 'a', ö: 'o', ü: 'u', ß: 's'
+    })[character]);
+}
+
+function getWordchainNextLetter() {
+    if (!wordchain.words.length) return '';
+    const lastWord = wordchain.words[wordchain.words.length - 1].word;
+    return normalizeWordchainLetter(lastWord.slice(-1));
+}
+
+async function submitWordchainWord(event) {
+    if (event) event.preventDefault();
+    const input = document.getElementById('wordchain-input');
+    const word = input.value.trim().toLocaleLowerCase('de-DE');
+    if (!wordchain.started || wordchain.winnerIds.length || wordchain.checking
+        || (online.active && online.mySeat !== wordchain.turn)) return;
+    if (!/^[a-zäöüß]{2,30}$/i.test(word)) {
+        wordchain.notice = 'Bitte gib ein deutsches Wort mit 2 bis 30 Buchstaben ein.';
+        renderWordchainPanel();
+        return;
+    }
+    const normalized = word.toLocaleLowerCase('de-DE');
+    if (wordchain.words.some(entry => entry.word.toLocaleLowerCase('de-DE') === normalized)) {
+        wordchain.notice = 'Dieses Wort wurde bereits verwendet.';
+        renderWordchainPanel();
+        return;
+    }
+    const expectedLetter = getWordchainNextLetter();
+    if (expectedLetter && normalizeWordchainLetter(word[0]) !== expectedLetter) {
+        wordchain.notice = `Das Wort muss mit „${expectedLetter.toLocaleUpperCase('de-DE')}“ beginnen.`;
+        renderWordchainPanel();
+        return;
+    }
+
+    const expectedTurn = wordchain.turn;
+    const expectedWordCount = wordchain.words.length;
+    wordchain.checking = true;
+    wordchain.notice = 'Wort wird im Wiktionary geprüft …';
+    renderWordchainPanel();
+    try {
+        const isWord = await isGermanWiktionaryWord(word);
+        if (online.active) await syncOnlineStateNow();
+        if (wordchain.turn !== expectedTurn || wordchain.words.length !== expectedWordCount
+            || (online.active && online.mySeat !== wordchain.turn)) {
+            wordchain.notice = 'Der Spielstand hat sich geändert. Bitte prüfe den aktuellen Zug.';
+            return;
+        }
+        if (!isWord) {
+            wordchain.notice = 'Dieses Wort wurde im deutschen Wiktionary nicht gefunden.';
+            return;
+        }
+
+        wordchain.words.push({ seat: wordchain.turn, word });
+        wordchain.scoresByPlayer[wordchain.turn] = (wordchain.scoresByPlayer[wordchain.turn] || 0) + 1;
+        wordchain.consecutivePasses = 0;
+        wordchain.turn = getNextPlayerId(wordchain.playerIds, wordchain.turn);
+        wordchain.notice = '';
+        input.value = '';
+        refreshAllUI();
+        renderWordchainPanel();
+        if (online.active) pushOnlineState();
+    } catch (error) {
+        console.error('Das Wort konnte nicht im Wiktionary geprüft werden:', error);
+        wordchain.notice = 'Das Wörterbuch ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut.';
+    } finally {
+        wordchain.checking = false;
+        renderWordchainPanel();
+    }
+}
+
+function passWordchainTurn() {
+    if (!wordchain.started || wordchain.winnerIds.length || wordchain.checking
+        || (online.active && online.mySeat !== wordchain.turn)) return;
+    wordchain.consecutivePasses++;
+    wordchain.notice = '';
+    if (wordchain.consecutivePasses >= 3) {
+        wordchain.winnerIds = getTopScorePlayers(wordchain.playerIds, wordchain.scoresByPlayer);
+    } else {
+        wordchain.turn = getNextPlayerId(wordchain.playerIds, wordchain.turn);
+    }
+    refreshAllUI();
+    renderWordchainPanel();
+    if (online.active) pushOnlineState();
+}
+
+function renderMemoryPanel() {
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    const scores = memory.playerIds.map(id =>
+        `<span class="wordchain-word">${escapeHtml(memory.playerNames[id] || `Spieler ${id}`)}: ${memory.scoresByPlayer[id] || 0}</span>`
+    ).join('');
+    const winnerNames = memory.winnerIds.map(id => escapeHtml(memory.playerNames[id] || `Spieler ${id}`)).join(', ');
+    const activeName = escapeHtml(memory.playerNames[memory.turn] || `Spieler ${memory.turn}`);
+    const canPlay = canPlayMemoryTurn();
+
+    panel.classList.remove('hidden');
+    panel.innerHTML = `<section class="extra-game-panel memory-panel">
+        <h2>Memory</h2>
+        <p>${!memory.started ? 'Warte auf Mitspieler und den Start durch den Gastgeber.'
+            : memory.winnerIds.length ? `${winnerNames} ${memory.winnerIds.length === 1 ? 'gewinnt' : 'gewinnen'}!`
+                : memory.pendingResolve ? 'Kein Paar – die Karten werden gleich verdeckt.'
+                    : `Am Zug: ${activeName}`}</p>
+        <div class="memory-scores" aria-label="Punktestand">${scores}</div>
+        <div class="memory-grid" role="grid" aria-label="Memory-Karten">${memory.started ? memory.cards.map((symbol, index) => {
+            const isMatched = memory.matched.includes(index);
+            const isRevealed = memory.revealed.includes(index);
+            const visible = isMatched || isRevealed;
+            const disabled = !canPlay || isMatched || isRevealed;
+            return `<button type="button" class="memory-card${isMatched ? ' is-matched' : isRevealed ? ' is-revealed' : ''}" data-memory-card="${index}" role="gridcell" aria-label="${visible ? symbol : `Verdeckte Karte ${index + 1}`}" ${disabled ? 'disabled' : ''}>${visible ? symbol : '❔'}</button>`;
+        }).join('') : ''}</div>
+    </section>`;
+    panel.querySelectorAll('[data-memory-card]').forEach(button => button.addEventListener('click', () =>
+        playMemoryCard(Number(button.dataset.memoryCard))));
+}
+
+function renderWordchainPanel() {
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    const nextLetter = getWordchainNextLetter();
+    const activeName = escapeHtml(wordchain.playerNames[wordchain.turn] || `Spieler ${wordchain.turn}`);
+    const winnerNames = wordchain.winnerIds.map(id => escapeHtml(wordchain.playerNames[id] || `Spieler ${id}`)).join(', ');
+    const isMyTurn = !online.active || online.mySeat === wordchain.turn;
+    const words = wordchain.words.map(entry =>
+        `<span class="wordchain-word">${escapeHtml(entry.word)}</span>`
+    ).join('');
+
+    panel.classList.remove('hidden');
+    panel.innerHTML = `<section class="extra-game-panel wordchain-panel">
+        <h2>Wortkette</h2>
+        <p>${!wordchain.started ? 'Warte auf Mitspieler und den Start durch den Gastgeber.'
+            : wordchain.winnerIds.length ? `${winnerNames} ${wordchain.winnerIds.length === 1 ? 'gewinnt' : 'gewinnen'}!`
+                : `Am Zug: ${activeName}${nextLetter ? ` · Startbuchstabe: ${nextLetter.toLocaleUpperCase('de-DE')}` : ''}`}</p>
+        <div class="memory-scores">${wordchain.playerIds.map(id =>
+            `<span class="wordchain-word">${escapeHtml(wordchain.playerNames[id] || `Spieler ${id}`)}: ${wordchain.scoresByPlayer[id] || 0}</span>`
+        ).join('')}</div>
+        <div class="wordchain-list" aria-live="polite">${words || '<span>Noch kein Wort – das erste Wort ist frei wählbar.</span>'}</div>
+        <form class="wordchain-entry" id="wordchain-form">
+            <input id="wordchain-input" class="ui-input" type="text" maxlength="30" autocomplete="off" placeholder="${nextLetter ? `Wort mit ${nextLetter.toLocaleUpperCase('de-DE')} …` : 'Erstes Wort …'}" aria-label="Wort eingeben" ${!wordchain.started || wordchain.winnerIds.length || !isMyTurn || wordchain.checking ? 'disabled' : ''}>
+            <button type="submit" class="btn-primary" ${!wordchain.started || wordchain.winnerIds.length || !isMyTurn || wordchain.checking ? 'disabled' : ''}>${wordchain.checking ? 'Prüfe …' : 'Wort spielen'}</button>
+            <button type="button" class="btn-secondary" data-wordchain-pass ${!wordchain.started || wordchain.winnerIds.length || !isMyTurn || wordchain.checking ? 'disabled' : ''}>Passen</button>
+        </form>
+        <p role="status">${escapeHtml(wordchain.notice || `Drei Pässe in Folge beenden das Spiel. Wörter werden mit Wiktionary geprüft.`)}</p>
+    </section>`;
+    panel.querySelector('#wordchain-form').addEventListener('submit', submitWordchainWord);
+    panel.querySelector('[data-wordchain-pass]').addEventListener('click', passWordchainTurn);
 }
 
 function mainLoop() {
@@ -4638,6 +5203,10 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         slf.expiryPending = false;
         slf.startPending = false;
         slf.renderKey = null;
+    } else if (gameType === 'memory') {
+        initializeMemoryGame([mySeat], { [mySeat]: playerNameForSeat }, mySeat, false);
+    } else if (gameType === 'wordchain') {
+        initializeWordchainGame([mySeat], { [mySeat]: playerNameForSeat }, mySeat, false);
     } else if (gameType === 'connect4' || gameType === 'kniffel' || gameType === 'battleship') {
         const state = gameType === 'connect4' ? connect4 : gameType === 'kniffel' ? kniffel : battleship;
         state.playerIds = [mySeat];
@@ -4736,6 +5305,7 @@ async function startOnlineCardGame() {
     if (['madn', 'muehle', 'dame'].includes(hub.gameType)) return startOnlineClassicGame();
     if (hub.gameType === 'uno') return startOnlineUnoGame();
     if (hub.gameType === 'slf') return startOnlineSlfGame();
+    if (hub.gameType === 'memory' || hub.gameType === 'wordchain') return startOnlineSharedGame();
     if (['connect4', 'kniffel', 'battleship'].includes(hub.gameType)) {
         const gameType = hub.gameType;
         const game = gameType === 'connect4' ? connect4 : gameType === 'kniffel' ? kniffel : battleship;
@@ -4808,6 +5378,63 @@ async function startOnlineCardGame() {
     refreshAllUI();
     if (hub.gameType === 'romme') renderRommeBoard();
     else renderMauMauBoard();
+}
+
+async function startOnlineSharedGame() {
+    const gameType = hub.gameType;
+    if (!online.active || !['memory', 'wordchain'].includes(gameType)) return;
+    const game = gameType === 'memory' ? memory : wordchain;
+    if (game.started || online.mySeat !== game.hostSeat) return;
+    await syncOnlineStateNow();
+    if (!online.active || game.started || online.mySeat !== game.hostSeat) return;
+    if (game.playerIds.length < 2 || game.playerIds.length > 4) {
+        document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
+        return;
+    }
+
+    onlineStartPending = true;
+    syncUnoLobbyPanel();
+    try {
+        if (gameType === 'memory') {
+            initializeMemoryGame(game.playerIds, game.playerNames, online.mySeat, false);
+            memory.cards = shuffleValues([...MEMORY_SYMBOLS, ...MEMORY_SYMBOLS]);
+        } else {
+            initializeWordchainGame(game.playerIds, game.playerNames, online.mySeat, false);
+        }
+        const prepared = await sbClient.rpc('update_madn_game', {
+            p_room_code: online.roomCode,
+            p_state: buildStatePayload()
+        });
+        if (prepared.error || !prepared.data || !prepared.data.version) {
+            showOnlineError(prepared.error ? prepared.error.message : 'Der Spielzustand konnte nicht vorbereitet werden.');
+            return;
+        }
+        lastOnlineVersion = prepared.data.version;
+        const { data, error } = await sbClient.rpc('start_online_game', {
+            p_room_code: online.roomCode,
+            p_host_seat: online.mySeat
+        });
+        if (error || !data || !data.state) {
+            game.started = false;
+            if (gameType === 'memory') {
+                memory.cards = [];
+                memory.revealed = [];
+                memory.matched = [];
+            }
+            showOnlineError(error ? error.message : 'Die Partie konnte nicht gestartet werden.');
+            return;
+        }
+        lastOnlineVersion = data.version;
+        applyRemotePayload(data.state);
+    } catch (error) {
+        game.started = false;
+        showOnlineError(error.message || String(error));
+    } finally {
+        onlineStartPending = false;
+        refreshAllUI();
+        renderActiveBoard();
+        syncUnoLobbyPanel();
+    }
 }
 
 async function startOnlineClassicGame() {
@@ -5117,6 +5744,28 @@ function startLocalGame() {
     online.roomCode = null;
     lastOnlineVersion = 0;
     battleshipPlayerToken = null;
+
+    if (gType === 'memory' || gType === 'wordchain') {
+        const playerCount = Number(document.getElementById('shared-game-player-count').value);
+        const playerIds = Array.from({ length: playerCount }, (_, index) => index + 1);
+        const playerNames = Object.fromEntries(playerIds.map(id => [
+            id, normalizeUnoPlayerName(document.getElementById(`slot-name-${id}`).value, id)
+        ]));
+        if (playerIds.length < 2 || playerIds.length > 4) {
+            document.getElementById('setup-error').classList.remove('hidden');
+            return;
+        }
+        if (gType === 'memory') initializeMemoryGame(playerIds, playerNames);
+        else initializeWordchainGame(playerIds, playerNames);
+        hub.gameType = gType;
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent(gType === 'memory' ? '🧠 Neue Memory-Partie gestartet!' : '🔤 Neue Wortketten-Partie gestartet!', '#fcd34d');
+        refreshAllUI();
+        renderActiveBoard();
+        return;
+    }
 
     if (gType === 'madn') {
         madn.started = true;
@@ -5583,6 +6232,33 @@ function refreshAllUI() {
             hint = battleship.winner === null ? 'Wähle ein Feld im Zielraster.' : 'Die Flotte wurde versenkt.';
             playerName = title;
             color = '#38bdf8';
+        } else if (hub.gameType === 'memory') {
+            const finished = memory.winnerIds.length > 0;
+            const winners = memory.winnerIds.map(id => memory.playerNames[id]).join(', ');
+            title = !memory.started ? 'Warteraum' : finished ? 'Partie beendet'
+                : memory.playerNames[memory.turn] || `Spieler ${memory.turn}`;
+            status = !memory.started ? `${memory.playerIds.length}/4 Plätze`
+                : finished ? 'Sieg' : `${memory.matched.length / 2}/12 Paare`;
+            hint = !memory.started ? 'Warte auf Mitspieler und den Gastgeber.'
+                : finished ? `${winners} ${memory.winnerIds.length === 1 ? 'hat' : 'haben'} gewonnen.`
+                    : memory.pendingResolve ? 'Kein Paar – die Karten werden wieder verdeckt.'
+                        : 'Decke zwei Karten auf. Bei einem Paar bist du erneut am Zug.';
+            playerName = title;
+            color = '#8b5cf6';
+        } else if (hub.gameType === 'wordchain') {
+            const finished = wordchain.winnerIds.length > 0;
+            const winners = wordchain.winnerIds.map(id => wordchain.playerNames[id]).join(', ');
+            title = !wordchain.started ? 'Warteraum' : finished ? 'Partie beendet'
+                : wordchain.playerNames[wordchain.turn] || `Spieler ${wordchain.turn}`;
+            status = !wordchain.started ? `${wordchain.playerIds.length}/4 Plätze`
+                : finished ? 'Sieg' : 'Wortkette';
+            hint = !wordchain.started ? 'Warte auf Mitspieler und den Gastgeber.'
+                : finished ? `${winners} ${wordchain.winnerIds.length === 1 ? 'hat' : 'haben'} gewonnen.`
+                    : wordchain.words.length ? `Nächstes Wort mit ${getWordchainNextLetter().toLocaleUpperCase('de-DE')}.`
+                        : 'Das erste Wort kann frei gewählt werden.';
+            sub = `${wordchain.scoresByPlayer[wordchain.turn] || 0} Wörter · ${wordchain.consecutivePasses}/3 Pässe`;
+            playerName = title;
+            color = '#38bdf8';
         }
 
         document.getElementById('turn-badge-dot').style.backgroundColor = color;
@@ -5621,13 +6297,19 @@ function refreshAllUI() {
             return;
         }
 
-        if (['connect4', 'kniffel', 'battleship'].includes(hub.gameType)) {
-            const game = hub.gameType === 'connect4' ? connect4 : hub.gameType === 'kniffel' ? kniffel : battleship;
+        if (['connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(hub.gameType)) {
+            const game = hub.gameType === 'connect4' ? connect4
+                : hub.gameType === 'kniffel' ? kniffel
+                    : hub.gameType === 'battleship' ? battleship
+                        : hub.gameType === 'memory' ? memory : wordchain;
             const playerColors = ['#dc2626', '#eab308', '#38bdf8', '#f97316', '#34d399', '#c084fc'];
             grid.className = 'players-grid';
             game.playerIds.forEach((id, index) => {
                 const playerCard = document.createElement('div');
-                playerCard.className = `player-card${game.turn === id && game.winner === null ? ' active' : ''}`;
+                const isFinished = hub.gameType === 'memory' || hub.gameType === 'wordchain'
+                    ? game.winnerIds.length > 0
+                    : game.winner !== null;
+                playerCard.className = `player-card${game.turn === id && !isFinished ? ' active' : ''}`;
                 const top = document.createElement('div');
                 top.className = 'player-card-top';
                 const wrap = document.createElement('div');
@@ -5647,7 +6329,11 @@ function refreshAllUI() {
                     ? `${getKniffelTotal(kniffel.scoresByPlayer[id] || {})} Punkte`
                     : hub.gameType === 'battleship'
                         ? `${(battleship.shotsByPlayer[id] || []).filter(shot => shot.hit).length} Treffer`
-                        : game.started ? `Spieler ${id}` : 'Warteraum';
+                        : hub.gameType === 'memory'
+                            ? `${memory.scoresByPlayer[id] || 0} Paare`
+                            : hub.gameType === 'wordchain'
+                                ? `${wordchain.scoresByPlayer[id] || 0} Wörter`
+                                : game.started ? `Spieler ${id}` : 'Warteraum';
                 playerCard.appendChild(stats);
                 grid.appendChild(playerCard);
             });
@@ -5730,16 +6416,28 @@ function playUnoCard(index, chosenColor = null) {
     }
     if (isWild && !['Rot', 'Blau', 'Gelb', 'Grün'].includes(chosenColor)) return;
 
+    uno.unoCallPendingSeat = null;
+    uno.unoCalledSeat = null;
     uno.hands[uno.turn].splice(index, 1);
     uno.discard.push(card);
     uno.activeColor = isWild ? chosenColor : card.color;
     sfx.step();
+    const currentPlayer = uno.turn;
     if (!uno.hands[uno.turn].length) {
         uno.winner = uno.turn;
+        uno.unoCallPendingSeat = null;
+        uno.unoCalledSeat = null;
         refreshAllUI(); renderUnoBoard(); showVictoryModal(true); pushOnlineState();
         return;
     }
-    const currentPlayer = uno.turn;
+    if (uno.hands[currentPlayer].length === 1) {
+        if (uno.roles[currentPlayer] !== 'human') {
+            uno.unoCalledSeat = currentPlayer;
+            logEvent(`${normalizeUnoPlayerName(uno.playerNames[currentPlayer], currentPlayer)} ruft UNO!`, '#fcd34d');
+        } else {
+            uno.unoCallPendingSeat = currentPlayer;
+        }
+    }
     const nextPlayer = getNextUnoPlayer(currentPlayer);
     const drawCount = card.type === 'draw2' ? 2 : card.type === 'wildDraw4' ? 4 : 0;
     if (drawCount) {
@@ -5768,6 +6466,8 @@ function playUnoCard(index, chosenColor = null) {
 
 function drawUnoCard() {
     if (!canActUnoTurn() || isUnoHandoffPending() || uno.pendingWildIndex !== null) return;
+    uno.unoCallPendingSeat = null;
+    uno.unoCalledSeat = null;
     const card = takeUnoCardFromStock();
     if (card) uno.hands[uno.turn].push(card);
     uno.turn = getNextUnoPlayer(uno.turn);

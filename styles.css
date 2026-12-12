@@ -690,6 +690,91 @@ html, body {
     color: #cbd5e1;
 }
 
+.memory-grid {
+    width: min(100%, 640px);
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: clamp(6px, 1.5vw, 12px);
+}
+
+.memory-card {
+    aspect-ratio: 1;
+    min-width: 0;
+    border: 1px solid rgba(191, 219, 254, 0.3);
+    border-radius: 14px;
+    background: linear-gradient(145deg, #1d3550, #14253c);
+    color: #f8fafc;
+    font-size: clamp(1.35rem, 5vw, 2.5rem);
+    box-shadow: 0 8px 18px rgba(2, 6, 23, 0.3), inset 0 1px rgba(255, 255, 255, 0.12);
+    cursor: pointer;
+    transition: transform 120ms ease, background 120ms ease;
+}
+
+.memory-card:not(:disabled):hover {
+    transform: translateY(-2px);
+    background: linear-gradient(145deg, #274b6c, #1a3554);
+}
+
+.memory-card.is-revealed,
+.memory-card.is-matched {
+    background: linear-gradient(145deg, #0f766e, #115e59);
+}
+
+.memory-card:disabled {
+    cursor: default;
+}
+
+.wordchain-list {
+    width: min(100%, 720px);
+    max-height: min(48vh, 480px);
+    overflow: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid rgba(191, 219, 254, 0.22);
+    border-radius: 18px;
+    background: rgba(15, 23, 42, 0.55);
+}
+
+.wordchain-word {
+    padding: 7px 11px;
+    border: 1px solid rgba(147, 197, 253, 0.24);
+    border-radius: 999px;
+    background: rgba(30, 58, 90, 0.8);
+    color: #f8fafc;
+    font-weight: 700;
+}
+
+.wordchain-entry {
+    width: min(100%, 520px);
+    display: flex;
+    gap: 8px;
+}
+
+.wordchain-entry .ui-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.memory-scores {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+@media (max-width: 480px) {
+    .memory-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .wordchain-entry {
+        flex-direction: column;
+    }
+}
+
 .connect4-grid {
     width: min(100%, 560px);
     display: grid;
@@ -1890,6 +1975,32 @@ html, body {
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
     color: #fff0bd;
     text-align: center;
+}
+
+.uno-call-panel {
+    position: absolute;
+    z-index: 9;
+    top: 67%;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    max-width: 92%;
+    padding: 0.7rem 0.9rem;
+    transform: translateX(-50%);
+    border: 1px solid rgba(255, 232, 175, 0.42);
+    border-radius: 14px;
+    background: rgba(5, 28, 19, 0.92);
+    color: #fff0bd;
+    text-align: center;
+}
+
+.uno-call-panel .btn-primary-lg,
+.uno-call-panel .btn-secondary {
+    min-height: 42px;
+    padding: 0.55rem 0.9rem;
 }
 
 .uno-lobby-panel h2 {
