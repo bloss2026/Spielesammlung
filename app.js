@@ -3356,7 +3356,7 @@ function renderKniffelPanel() {
         <div class="kniffel-dice">${kniffel.dice.map((die, index) => `<button type="button" class="kniffel-die${kniffel.held[index] ? ' held' : ''}" data-die="${index}" aria-label="Würfel ${index + 1}: ${die || 'noch nicht geworfen'}${kniffel.held[index] ? ', wird behalten' : ''}" aria-pressed="${kniffel.held[index]}" ${!die || !kniffel.rollsLeft || (online.active && online.mySeat !== kniffel.turn) ? 'disabled' : ''}>${renderDie(die || (index % 6) + 1)}</button>`).join('')}</div>
         <button type="button" class="btn-primary" data-roll ${kniffel.rollsLeft <= 0 || kniffel.winner !== null || (online.active && online.mySeat !== kniffel.turn) ? 'disabled' : ''}>Würfeln</button>
         <div class="kniffel-scorecard-wrap">
-            <table class="kniffel-scorecard">
+            <table class="kniffel-scorecard players-${kniffel.playerIds.length}">
                 <thead><tr><th scope="col">Kniffelblock</th>
                     ${kniffel.playerIds.map(seat => `<th scope="col" class="${seat === kniffel.turn && kniffel.winner === null ? 'is-active' : ''}">${escapeHtml(kniffel.playerNames[seat] || `Spieler ${seat}`)}</th>`).join('')}
                 </tr></thead>

@@ -923,6 +923,46 @@ html, body {
     background: #dbeafe;
 }
 
+@media (max-width: 500px) {
+    .kniffel-scorecard {
+        min-width: 0;
+        table-layout: fixed;
+    }
+
+    .kniffel-scorecard.players-2 thead th:first-child {
+        width: 44%;
+    }
+
+    .kniffel-scorecard.players-3 thead th:first-child {
+        width: 36%;
+    }
+
+    .kniffel-scorecard.players-4 thead th:first-child {
+        width: 30%;
+    }
+
+    .kniffel-scorecard th,
+    .kniffel-scorecard td {
+        padding: 4px 3px;
+        font-size: 0.72rem;
+        overflow-wrap: anywhere;
+    }
+
+    .kniffel-scorecard thead th {
+        font-size: 0.68rem;
+    }
+
+    .kniffel-scorecard th[scope="row"] {
+        width: auto;
+    }
+
+    .kniffel-score-choice {
+        min-width: 0;
+        padding-right: 1px;
+        padding-left: 1px;
+    }
+}
+
 .kniffel-section-row th {
     padding: 5px 8px;
     background: #1e3a5f;
