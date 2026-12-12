@@ -1062,6 +1062,7 @@ const hub = {
 let sbClient = null;
 let onlineSyncTimer = null;
 let lastOnlineVersion = 0;
+let onlineStateRevision = 0;
 let onlineStartPending = false;
 let onlineRoomLookupVersion = 0;
 const online = {
@@ -1550,6 +1551,7 @@ function applyUnoRemote(payload) {
 async function pushOnlineState() {
     if (!online.active || !sbClient || !online.roomCode || !hub.gameType) return;
     if (hub.gameType === 'battleship') return;
+    onlineStateRevision++;
     try {
         const { data, error } = await sbClient.rpc('update_madn_game', {
             p_room_code: online.roomCode,
@@ -1563,7 +1565,7 @@ async function pushOnlineState() {
             showOnlineError('Der Raum wurde nicht gefunden.');
             return;
         }
-        lastOnlineVersion = data.version;
+        lastOnlineVersion = Math.max(lastOnlineVersion, data.version);
     } catch (error) {
         showOnlineError(error.message || String(error));
     }
@@ -1571,13 +1573,18 @@ async function pushOnlineState() {
 
 async function syncOnlineStateNow() {
     if (!online.active || !sbClient || !online.roomCode) return;
+    const requestRevision = onlineStateRevision;
+    const requestRoomCode = online.roomCode;
+    const requestDuringMadnMove = hub.gameType === 'madn' && madn.phase === 'MOVING';
     try {
-        const { data, error } = hub.gameType === 'battleship'
+        const result = hub.gameType === 'battleship'
             ? await sbClient.rpc('get_battleship_game', {
-                p_room_code: online.roomCode,
+                p_room_code: requestRoomCode,
                 p_token: battleshipPlayerToken
             })
-            : await sbClient.rpc('get_madn_game', { p_room_code: online.roomCode });
+            : await sbClient.rpc('get_madn_game', { p_room_code: requestRoomCode });
+        if (!online.active || requestRoomCode !== online.roomCode) return;
+        const { data, error } = result;
         if (error) {
             showOnlineError(error.message);
             return;
@@ -1586,7 +1593,8 @@ async function syncOnlineStateNow() {
             goHome({ roomEnded: true, roomAlreadyMissing: true });
             return;
         }
-        if (data.version > lastOnlineVersion && data.state) {
+        if (data.version > lastOnlineVersion && data.state && requestRevision === onlineStateRevision) {
+            if (requestDuringMadnMove || (hub.gameType === 'madn' && madn.phase === 'MOVING')) return;
             lastOnlineVersion = data.version;
             applyRemotePayload(data.state);
         }
