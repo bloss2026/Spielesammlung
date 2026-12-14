@@ -1148,6 +1148,7 @@ let lastOnlineVersion = 0;
 let onlineStateRevision = 0;
 let onlineStartPending = false;
 let onlineRoomLookupVersion = 0;
+let onlineBackGuardArmed = false;
 const online = {
     active: false,
     isHost: false,
@@ -1169,6 +1170,21 @@ function startOnlineSync() {
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = setInterval(syncOnlineStateNow, 1500);
 }
+
+function armOnlineBackGuard() {
+    if (onlineBackGuardArmed) return;
+    window.history.pushState({ onlineRoomGuard: true }, '', window.location.href);
+    onlineBackGuardArmed = true;
+}
+
+window.addEventListener('popstate', async () => {
+    if (!onlineBackGuardArmed) return;
+    onlineBackGuardArmed = false;
+    if (!online.active) return;
+
+    const leftRoom = await goHome({ fromHistory: true });
+    if (!leftRoom && online.active) armOnlineBackGuard();
+});
 
 function generateRoomCode() {
     if (!window.crypto || !window.crypto.getRandomValues) {
@@ -1785,6 +1801,7 @@ async function createOnlineRoom() {
     online.isHost = true;
     online.roomCode = roomCode;
     online.mySeat = mySeat;
+    armOnlineBackGuard();
     battleshipPlayerToken = gType === 'battleship' ? data.token : null;
     startOnlineSync();
     requestScreenWakeLock();
@@ -1855,6 +1872,7 @@ async function joinOnlineRoom() {
     online.isHost = false;
     online.roomCode = roomCode;
     online.mySeat = mySeat;
+    armOnlineBackGuard();
     battleshipPlayerToken = gameType === 'battleship' ? joined.token : null;
     lastOnlineVersion = joined.version;
     applyRemotePayload(joined.state);
@@ -2359,7 +2377,19 @@ const slf = {
     categories: SLF_CATEGORY_PACKS.classic.categories
 };
 
-async function goHome({ roomEnded = false, roomAlreadyMissing = false } = {}) {
+async function goHome({ roomEnded = false, roomAlreadyMissing = false, fromHistory = false } = {}) {
+    if (online.active && !roomEnded && !roomAlreadyMissing) {
+        const message = online.isHost
+            ? 'Möchtest du die Online-Partie wirklich verlassen? Als Gastgeber wird der Raum geschlossen.'
+            : 'Möchtest du die Online-Partie wirklich verlassen?';
+        if (!window.confirm(message)) return false;
+    }
+
+    if (onlineBackGuardArmed && !fromHistory) {
+        onlineBackGuardArmed = false;
+        window.history.back();
+    }
+
     const roomCode = online.roomCode;
     const shouldDeleteRoom = online.active && online.isHost && roomCode && !roomAlreadyMissing;
     online.active = false;
@@ -2418,6 +2448,7 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false } = {}) {
     } else {
         document.getElementById('header-sub').textContent = 'Dein digitaler Spieltisch • Lokal, KI & Multiplayer';
     }
+    return true;
 }
 
 function enterGameView() {
@@ -5575,7 +5606,7 @@ async function startNewGameFromVictory() {
         openSetupModal('local');
         return;
     }
-    if (online.active) await goHome();
+    if (online.active && !(await goHome())) return;
     openGameSetup('kniffel', 'local');
 }
 
@@ -5734,28 +5765,32 @@ async function startOnlineCardGame() {
             document.getElementById('uno-lobby-hint').textContent = 'Mindestens zwei Spieler müssen beigetreten sein.';
             return;
         }
-        let result;
-        if (gameType === 'battleship') {
-            result = await sbClient.rpc('start_battleship_game', {
-                p_room_code: online.roomCode,
-                p_token: battleshipPlayerToken
-            });
-        } else {
-            result = await sbClient.rpc('start_online_game', {
-                p_room_code: online.roomCode,
-                p_host_seat: online.mySeat
-            });
+        try {
+            let result;
+            if (gameType === 'battleship') {
+                result = await sbClient.rpc('start_battleship_game', {
+                    p_room_code: online.roomCode,
+                    p_token: battleshipPlayerToken
+                });
+            } else {
+                result = await sbClient.rpc('start_online_game', {
+                    p_room_code: online.roomCode,
+                    p_host_seat: online.mySeat
+                });
+            }
+            if (result.error || !result.data || !result.data.version) {
+                showOnlineError(result.error ? result.error.message : 'Die Partie konnte nicht gestartet werden.');
+                return;
+            }
+            lastOnlineVersion = result.data.version;
+            if (gameType === 'battleship') applyBattleshipRemote(result.data.state);
+            else game.started = true;
+            refreshAllUI();
+            renderActiveBoard();
+            syncUnoLobbyPanel();
+        } catch (error) {
+            showOnlineError(error.message || String(error));
         }
-        if (result.error || !result.data || !result.data.version) {
-            showOnlineError(result.error ? result.error.message : 'Die Partie konnte nicht gestartet werden.');
-            return;
-        }
-        lastOnlineVersion = result.data.version;
-        if (gameType === 'battleship') applyBattleshipRemote(result.data.state);
-        else game.started = true;
-        refreshAllUI();
-        renderActiveBoard();
-        syncUnoLobbyPanel();
         return;
     }
     if (!online.active || !['romme', 'maumau'].includes(hub.gameType)) return;
