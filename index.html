@@ -13,6 +13,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
     <script src="./three.min.js" defer></script>
     <script src="./madn3d.js" defer></script>
+    <script src="./pacman.js" defer></script>
     <script src="./app.js" defer></script>
 </head>
 <body>
@@ -278,6 +279,24 @@
                     </div>
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'wordchain')"><span aria-hidden="true">☆</span></button>
                 </article>
+
+                <article class="game-card" data-game-id="pacman" data-game-category="board">
+                    <button class="game-card-select" type="button" aria-label="Pac-Man starten" onclick="startPacman()"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">🟡</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Pac-Man</h2>
+                                <div class="game-card-meta">Einzelspieler • Vogelperspektive</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Sammle alle Punkte, weiche den Geistern aus und nutze Power-Punkte.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'pacman')"><span aria-hidden="true">☆</span></button>
+                </article>
             </div>
         </section>
 
@@ -327,6 +346,7 @@
                             <h2>UNO-Warteraum</h2>
                             <p id="uno-lobby-code" class="uno-lobby-code"></p>
                             <p id="uno-lobby-seats"></p>
+                            <div id="madn-online-colors" class="madn-online-colors hidden"></div>
                             <p id="uno-lobby-hint"></p>
                             <button id="uno-lobby-start" class="btn-primary-lg font-game hidden" onclick="startOnlineCardGame()">
                                 🃏 Partie starten
@@ -396,6 +416,22 @@
                         <button id="btn-deselect" onclick="deselectBoardSelection()" class="btn-deselect hidden">
                             ↩ Auswahl aufheben
                         </button>
+                    </div>
+
+                    <div id="pacman-controls" class="control-box pacman-controls hidden">
+                        <div id="pacman-hint" class="status-hint" role="status" aria-live="polite">
+                            Mit Pfeiltasten oder WASD bewegen.
+                        </div>
+                        <div class="pacman-actions">
+                            <button id="pacman-pause" type="button" class="btn-secondary" onclick="togglePacmanPause()">⏸ Pause</button>
+                            <button type="button" class="btn-secondary" onclick="restartPacman()">↻ Neu starten</button>
+                        </div>
+                        <div class="pacman-dpad" role="group" aria-label="Pac-Man-Steuerung">
+                            <button type="button" aria-label="Nach oben" onclick="controlPacman('up')">▲</button>
+                            <button type="button" aria-label="Nach links" onclick="controlPacman('left')">◀</button>
+                            <button type="button" aria-label="Nach unten" onclick="controlPacman('down')">▼</button>
+                            <button type="button" aria-label="Nach rechts" onclick="controlPacman('right')">▶</button>
+                        </div>
                     </div>
                 </div>
 

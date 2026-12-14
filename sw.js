@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boardgame-hub-pwa-v68';
+const CACHE_NAME = 'boardgame-hub-pwa-v70';
 const ASSETS = [
   './',
   './index.html',
@@ -7,8 +7,8 @@ const ASSETS = [
   './icon.svg',
   './three.min.js',
   './madn3d.js',
+  './pacman.js',
   './manifest.json',
-  './Bild/spielfeld 6 personen.avif'
 ];
 
 self.addEventListener('install', (event) => {

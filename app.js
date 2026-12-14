@@ -305,7 +305,8 @@
                 players: madn.players.map(player => ({
                     id: player.id,
                     name: player.name,
-                    seat: player.id + 1
+                    seat: player.id + 1,
+                    colorId: getMadnColorId(player)
                 }))
             };
             maxPlayers = 4;
@@ -365,6 +366,14 @@
 
         const showLobby = online.active && game && !game.started;
         panel.classList.toggle('hidden', !showLobby);
+        const colorPanel = document.getElementById('madn-online-colors');
+        if (showLobby && gameType === 'madn') {
+            renderMadnOnlineColorPicker(colorPanel);
+        } else if (colorPanel) {
+            colorPanel.classList.add('hidden');
+            colorPanel.innerHTML = '';
+            delete colorPanel.dataset.markup;
+        }
         if (!showLobby) return;
 
         const playerCount = game.players.length;
@@ -396,7 +405,8 @@
             : '';
         start.classList.toggle('hidden', !isHost);
         start.disabled = playerCount < 2 || playerCount > maxPlayers
-            || onlineStartPending || (gameType === 'slf' && slf.startPending);
+            || onlineStartPending || madnColorPending
+            || (gameType === 'slf' && slf.startPending);
         hint.textContent = isHost
             ? (playerCount < 2
                 ? `Warte auf mindestens einen Mitspieler.${themeHint}`
@@ -1341,6 +1351,9 @@ function buildStatePayload() {
             dice: madn.dice,
             rollsUsed: madn.rollsUsed,
             phase: madn.phase,
+            openingRoundPlayers: madn.openingRoundPlayers,
+            openingRollIndex: madn.openingRollIndex,
+            openingRolls: madn.openingRolls,
             rankings: madn.rankings.map(p => p.id),
             rules: madn.rules
         };
@@ -1895,6 +1908,15 @@ window.addEventListener('pagehide', () => {
 
 // --- 3. NAVIGATION, MODALS & REGELTEXTE ---
 const GAME_INFO = {
+    pacman: {
+        title: 'Pac-Man',
+        icon: '🟡',
+        rules: [
+            '<p><strong>Ziel:</strong> Sammle alle Punkte im Labyrinth, ohne alle Leben zu verlieren.</p>',
+            '<p><strong>Steuerung:</strong> Bewege Pac-Man mit den Pfeiltasten, WASD oder den Bildschirmtasten. Richtungswechsel werden an der nächsten passenden Kreuzung ausgeführt.</p>',
+            '<p><strong>Power-Punkte:</strong> Die großen Punkte machen die Geister kurzzeitig verwundbar. Die Ansicht bleibt immer in Vogelperspektive.</p>'
+        ]
+    },
     madn: {
         title: 'Mensch ärgere dich nicht',
         icon: '🎲',
@@ -2414,11 +2436,13 @@ function enterGameView() {
     gameView.classList.toggle('slf-game', hub.gameType === 'slf');
     gameView.classList.toggle('extra-game', isExtraGame);
     gameView.classList.toggle('madn-game', isMadn);
+    gameView.classList.toggle('pacman-game', hub.gameType === 'pacman');
     gameView.classList.toggle('madn-3d', is3dGame);
     document.getElementById('madn-immersive-header').classList.add('hidden');
     document.getElementById('board-view-controls').classList.add('hidden');
     document.getElementById('madn-camera-controls').classList.add('hidden');
     document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn);
+    document.getElementById('pacman-controls').classList.toggle('hidden', hub.gameType !== 'pacman');
     document.getElementById('madn-minimal-home').textContent = isMadn ? '← Spiele' : '← Zurück';
     document.getElementById('btn-board-3d').setAttribute('aria-pressed', String(isMadn));
     document.getElementById('btn-board-3d').textContent = isMadn ? '3D: Ein' : '3D: Aus';
@@ -2464,6 +2488,35 @@ function enterGameView() {
     if (isMadn && !document.fullscreenElement) {
         toggleMadnFullscreen();
     }
+}
+
+function startPacman() {
+    hub.gameType = 'pacman';
+    PacmanGame.start();
+    enterGameView();
+    document.getElementById('game-log').innerHTML = '';
+    logEvent('🟡 Pac-Man gestartet – sammle alle Punkte!', '#38d9e8');
+    refreshAllUI();
+    renderActiveBoard();
+}
+
+function controlPacman(direction) {
+    if (hub.view !== 'GAME' || hub.gameType !== 'pacman') return;
+    PacmanGame.setDirection(direction);
+}
+
+function togglePacmanPause() {
+    if (hub.view !== 'GAME' || hub.gameType !== 'pacman') return;
+    PacmanGame.togglePause();
+    refreshAllUI();
+    renderActiveBoard();
+}
+
+function restartPacman() {
+    if (hub.view !== 'GAME' || hub.gameType !== 'pacman') return;
+    PacmanGame.start();
+    refreshAllUI();
+    renderActiveBoard();
 }
 
 function toggleMadn3D() {
@@ -2517,6 +2570,128 @@ document.addEventListener('fullscreenchange', () => {
 function toggleLocalNameField(playerId, role) {
     const nameInput = document.getElementById(`slot-name-${playerId}`);
     if (nameInput) nameInput.hidden = role !== 'human';
+    if (hub.setupGameType === 'madn') updateMadnColorOptions();
+}
+
+function updateMadnColorOptions() {
+    const activeColors = new Map();
+    const slots = Array.from({ length: 4 }, (_, id) => ({
+        id,
+        colorSelect: document.getElementById(`slot-color-${id}`),
+        roleSelect: document.getElementById(`slot-role-${id}`)
+    })).filter(slot => slot.colorSelect && slot.roleSelect);
+
+    slots.forEach(slot => {
+        if (slot.roleSelect.value === 'none') return;
+        let colorId = Number(slot.colorSelect.value);
+        if (!MADN_DEFS[colorId] || activeColors.has(colorId)) {
+            const available = MADN_DEFS.find(definition => !activeColors.has(definition.id));
+            if (!available) return;
+            colorId = available.id;
+            slot.colorSelect.value = String(colorId);
+        }
+        activeColors.set(colorId, slot.id);
+    });
+
+    slots.forEach(slot => {
+        const colorId = Number(slot.colorSelect.value);
+        const definition = MADN_DEFS[colorId];
+        if (!definition) return;
+        const roleIsActive = slot.roleSelect.value !== 'none';
+        Array.from(slot.colorSelect.options).forEach(option => {
+            const optionColorId = Number(option.value);
+            option.disabled = roleIsActive
+                && activeColors.has(optionColorId)
+                && activeColors.get(optionColorId) !== slot.id;
+        });
+
+        const dot = document.getElementById(`slot-color-dot-${slot.id}`);
+        const label = document.getElementById(`slot-color-name-${slot.id}`);
+        const nameInput = document.getElementById(`slot-name-${slot.id}`);
+        if (dot) dot.style.backgroundColor = definition.color;
+        if (label) label.textContent = `Spieler ${slot.id + 1} · ${definition.name}`;
+        if (nameInput && nameInput.dataset.userEdited !== 'true') {
+            const previousDefault = nameInput.dataset.colorName;
+            if (nameInput.value === previousDefault) nameInput.value = definition.name;
+            nameInput.dataset.colorName = definition.name;
+        }
+    });
+}
+
+function renderMadnOnlineColorPicker(container) {
+    if (!container) return;
+    const players = normalizeMadnPlayerColors(madn.players);
+    const selectedPlayer = players.find(player => player.id === online.mySeat);
+    if (!selectedPlayer) {
+        container.classList.add('hidden');
+        container.innerHTML = '';
+        delete container.dataset.markup;
+        return;
+    }
+
+    const occupiedByOthers = new Set(players
+        .filter(player => player.id !== online.mySeat)
+        .map(getMadnColorId));
+    const colorPicker = MADN_DEFS.map(definition => `
+        <option value="${definition.id}" ${definition.id === getMadnColorId(selectedPlayer) ? 'selected' : ''}
+            ${occupiedByOthers.has(definition.id) ? 'disabled' : ''}>${definition.name}${occupiedByOthers.has(definition.id) ? ' · belegt' : ''}</option>
+    `).join('');
+    const rows = players.map(player => {
+        const definition = getMadnColorDefinition(player);
+        const playerName = escapeHtml(normalizeUnoPlayerName(player.name, player.id + 1));
+        const playerLabel = `<span class="madn-online-color-player"><span class="player-color-dot" style="background-color:${definition.color}"></span>${playerName} · ${definition.name}</span>`;
+        if (player.id !== online.mySeat) return `<div class="madn-online-color-row">${playerLabel}</div>`;
+        return `<label class="madn-online-color-row">${playerLabel}
+            <select class="ui-select" aria-label="Deine Spielfarbe" onchange="setMadnOnlinePlayerColor(this.value)" ${madnColorPending ? 'disabled' : ''}>
+                ${colorPicker}
+            </select>
+        </label>`;
+    }).join('');
+    const markup = `<div class="madn-online-color-title">Spielerfarben · wähle deine Farbe</div>${rows}`;
+    if (container.dataset.markup !== markup) {
+        container.innerHTML = markup;
+        container.dataset.markup = markup;
+    }
+    container.classList.remove('hidden');
+}
+
+let madnColorPending = false;
+
+async function setMadnOnlinePlayerColor(value) {
+    const colorId = Number(value);
+    if (!online.active || hub.gameType !== 'madn' || madn.started || madnColorPending
+        || !Number.isInteger(colorId) || !MADN_DEFS[colorId]) return;
+
+    madnColorPending = true;
+    onlineStateRevision++;
+    syncUnoLobbyPanel();
+    try {
+        const { data, error } = await sbClient.rpc('set_madn_player_color', {
+            p_room_code: online.roomCode,
+            p_seat: online.mySeat,
+            p_color_id: colorId
+        });
+        if (error || !data || !data.state || !data.version) {
+            const hint = document.getElementById('uno-lobby-hint');
+            if (hint) {
+                hint.textContent = error && /color is already taken/i.test(error.message)
+                    ? 'Diese Farbe wurde gerade von jemand anderem gewählt. Bitte wähle eine andere.'
+                    : `Die Farbe konnte nicht gespeichert werden${error ? `: ${error.message}` : '.'}`;
+            }
+            await syncOnlineStateNow();
+            return;
+        }
+        lastOnlineVersion = data.version;
+        applyRemotePayload(data.state);
+        refreshAllUI();
+        syncUnoLobbyPanel();
+    } catch (error) {
+        const hint = document.getElementById('uno-lobby-hint');
+        if (hint) hint.textContent = `Die Farbe konnte nicht gespeichert werden: ${error.message || String(error)}`;
+    } finally {
+        madnColorPending = false;
+        syncUnoLobbyPanel();
+    }
 }
 
 function openGameSetup(gameType, tab = 'local') {
@@ -2538,7 +2713,9 @@ function openGameSetup(gameType, tab = 'local') {
             : gameType === 'wordchain'
                 ? 'Spiele Wortkette lokal oder online mit 2 bis 4 Personen. Die Wörterbuchprüfung benötigt Internet.'
                 : 'Wähle Lokal/KI oder erstelle bzw. betrete einen Supabase-Raum.';
-    document.getElementById('setup-error').classList.add('hidden');
+    const setupError = document.getElementById('setup-error');
+    setupError.textContent = 'Bitte aktiviere mindestens 2 Spieler!';
+    setupError.classList.add('hidden');
     document.getElementById('online-status-msg').textContent = '';
     document.getElementById('online-room-discovery').classList.add('hidden');
     document.getElementById('online-join-code').value = '';
@@ -2548,6 +2725,8 @@ function openGameSetup(gameType, tab = 'local') {
     document.getElementById('btn-online-join').disabled = false;
     const gameMigrationNote = ['romme', 'maumau'].includes(gameType)
         ? 'Für bestehende Supabase-Installationen: Führe CardGamesOnlineMigration.sql nach UnoShortRoomCodesMigration.sql aus. Karten sind nicht vor technischer Einsicht geschützt.'
+        : gameType === 'madn'
+            ? 'Für Online-Mensch-ärgere-dich-nicht müssen MadnPlayerColorsMigration.sql und danach MadnOpeningRollMigration.sql nach OnlinePlayerAssignmentMigration.sql, OnlineGameStartMigration.sql und AdditionalGamesMigration.sql in Supabase ausgeführt werden.'
         : gameType === 'uno'
             ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
                 + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
@@ -2575,28 +2754,28 @@ function openGameSetup(gameType, tab = 'local') {
     onlineNameField.classList.remove('hidden');
 
     if (gameType === 'madn') {
-        const defs = [
-            { id: 0, label: 'Rot', color: '#dc2626', defRole: 'human' },
-            { id: 1, label: 'Blau', color: '#2563eb', defRole: 'ai_smart' },
-            { id: 2, label: 'Gelb', color: '#eab308', defRole: 'ai_easy' },
-            { id: 3, label: 'Grün', color: '#16a34a', defRole: 'ai_smart' }
-        ];
-        defs.forEach(d => {
+        const defaultRoles = ['human', 'ai_smart', 'ai_easy', 'ai_smart'];
+        MADN_DEFS.forEach(d => {
+            const defRole = defaultRoles[d.id];
             slotsEl.innerHTML += `
                 <div class="slot-row madn-slot-row">
                     <div class="slot-label-wrap">
-                        <span class="slot-dot" style="background:${d.color}"></span>
-                        <span>${d.label}</span>
+                        <span id="slot-color-dot-${d.id}" class="slot-dot" style="background:${d.color}"></span>
+                        <span id="slot-color-name-${d.id}">Spieler ${d.id + 1} · ${d.name}</span>
                     </div>
-                    <input id="slot-name-${d.id}" type="text" maxlength="20" value="${d.label}" class="ui-input madn-player-name" aria-label="Name für ${d.label}" ${d.defRole === 'human' ? '' : 'hidden'}>
+                    <input id="slot-name-${d.id}" type="text" maxlength="20" value="${d.name}" data-color-name="${d.name}" class="ui-input madn-player-name" aria-label="Name für Spieler ${d.id + 1}" oninput="this.dataset.userEdited='true'" ${defRole === 'human' ? '' : 'hidden'}>
+                    <select id="slot-color-${d.id}" class="ui-select madn-color-select" aria-label="Farbe für Spieler ${d.id + 1}" onchange="updateMadnColorOptions()">
+                        ${MADN_DEFS.map(color => `<option value="${color.id}" ${color.id === d.id ? 'selected' : ''}>${color.name}</option>`).join('')}
+                    </select>
                     <select id="slot-role-${d.id}" class="ui-select" onchange="toggleLocalNameField(${d.id}, this.value)">
-                        <option value="human" ${d.defRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
-                        <option value="ai_easy" ${d.defRole === 'ai_easy' ? 'selected' : ''}>🤖 Computer (Leicht)</option>
-                        <option value="ai_smart" ${d.defRole === 'ai_smart' ? 'selected' : ''}>🧠 Computer (Schlau)</option>
+                        <option value="human" ${defRole === 'human' ? 'selected' : ''}>👤 Mensch</option>
+                        <option value="ai_easy" ${defRole === 'ai_easy' ? 'selected' : ''}>🤖 Computer (Leicht)</option>
+                        <option value="ai_smart" ${defRole === 'ai_smart' ? 'selected' : ''}>🧠 Computer (Schlau)</option>
                         <option value="none">🚫 Aus</option>
                     </select>
                 </div>`;
         });
+        updateMadnColorOptions();
     } else if (gameType === 'uno') {
         const colors = ['#dc2626', '#2563eb', '#eab308', '#16a34a'];
         slotsEl.innerHTML = Array.from({ length: 4 }, (_, index) => {
@@ -2948,7 +3127,8 @@ function drawParticles() {
 }
 
 function renderActiveBoard() {
-    if (hub.gameType === 'madn') renderMadnBoard();
+    if (hub.gameType === 'pacman') PacmanGame.render(ctx, metrics.size, metrics.size);
+    else if (hub.gameType === 'madn') renderMadnBoard();
     else if (hub.gameType === 'muehle') renderMuehleBoard();
     else if (hub.gameType === 'dame') renderDameBoard();
     else if (hub.gameType === 'tic') renderTicBoard();
@@ -3717,10 +3897,25 @@ function renderWordchainPanel() {
     panel.querySelector('[data-wordchain-pass]').addEventListener('click', passWordchainTurn);
 }
 
-function mainLoop() {
+let lastFrameTime = 0;
+let lastPacmanUiState = '';
+function mainLoop(timestamp = performance.now()) {
+    const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.05) : 0;
+    lastFrameTime = timestamp;
     let needsDraw = false;
     if (hub.view === 'GAME') {
         hub.pulseTime += 0.1;
+        if (hub.gameType === 'pacman') {
+            const active = PacmanGame.update(delta);
+            const state = PacmanGame.getSnapshot();
+            const uiState = `${state.score}:${state.lives}:${state.dotsLeft}:${state.paused}:${state.status}`;
+            if (uiState !== lastPacmanUiState) {
+                lastPacmanUiState = uiState;
+                refreshAllUI();
+                needsDraw = true;
+            }
+            if (active) needsDraw = true;
+        }
         if (hub.gameType === 'madn' && madn.phase === 'SELECT_PIECE' &&
             !document.getElementById('game-view').classList.contains('madn-3d')) needsDraw = true;
         if (hub.gameType === 'muehle' || hub.gameType === 'dame') needsDraw = true;
@@ -3769,6 +3964,33 @@ const MADN_DEFS = [
       goalCoords: [{x: 5, y: 9}, {x: 5, y: 8}, {x: 5, y: 7}, {x: 5, y: 6}] }
 ];
 
+function getMadnColorId(player) {
+    const colorId = Number.isInteger(player.colorId) ? player.colorId : player.id;
+    return Number.isInteger(colorId) && MADN_DEFS[colorId] ? colorId : 0;
+}
+
+function getMadnColorDefinition(player) {
+    return MADN_DEFS[getMadnColorId(player)];
+}
+
+function normalizeMadnPlayerColors(players) {
+    const usedColors = new Set();
+    return players.map(player => {
+        let colorId = Number.isInteger(player.colorId) && MADN_DEFS[player.colorId]
+            ? player.colorId
+            : Number.isInteger(player.id) && MADN_DEFS[player.id]
+                ? player.id
+                : -1;
+        if (usedColors.has(colorId)) colorId = -1;
+        if (colorId === -1) {
+            const available = MADN_DEFS.find(definition => !usedColors.has(definition.id));
+            colorId = available ? available.id : 0;
+        }
+        usedColors.add(colorId);
+        return Object.assign({}, player, { colorId });
+    });
+}
+
 const madn = {
     players: [],
     started: true,
@@ -3777,12 +3999,16 @@ const madn = {
     dice: 6,
     rollsUsed: 0,
     phase: 'WAIT_ROLL',
+    openingRoundPlayers: [],
+    openingRollIndex: 0,
+    openingRolls: {},
     validMoves: [],
     hoveredMove: null,
     rankings: [],
     rules: { threeRolls: true, clearStart: true, forceCapture: true },
     animPiece: null
 };
+let madnOpeningRollToken = 0;
 
 function canControlMadn(player) {
     if (!player || madn.phase === 'GAME_OVER') return false;
@@ -3791,16 +4017,36 @@ function canControlMadn(player) {
 }
 
 function applyMadnRemote(remote) {
-    madn.players = remote.players || [];
+    const wasOpeningRollInProgress = madn.phase === 'START_ROLLING';
+    madn.players = normalizeMadnPlayerColors(remote.players || []);
     madn.started = remote.started !== false;
     madn.hostSeat = remote.hostSeat ?? null;
     madn.currentIdx = remote.currentIdx || 0;
     madn.dice = remote.dice || 6;
     madn.rollsUsed = remote.rollsUsed || 0;
     madn.phase = remote.phase || 'WAIT_ROLL';
+    if (wasOpeningRollInProgress && madn.phase !== 'START_ROLLING') madnOpeningRollToken++;
+    const playerIds = new Set(madn.players.map(player => player.id));
+    madn.openingRoundPlayers = Array.isArray(remote.openingRoundPlayers)
+        ? Array.from(new Set(remote.openingRoundPlayers.filter(id => playerIds.has(id))))
+        : [];
+    madn.openingRollIndex = Number.isInteger(remote.openingRollIndex)
+        ? Math.max(0, Math.min(remote.openingRollIndex, madn.openingRoundPlayers.length))
+        : 0;
+    madn.openingRolls = remote.openingRolls && typeof remote.openingRolls === 'object'
+        && !Array.isArray(remote.openingRolls)
+        ? Object.fromEntries(Object.entries(remote.openingRolls).filter(([id, value]) =>
+            playerIds.has(Number(id)) && Number.isInteger(value) && value >= 1 && value <= 6))
+        : {};
+    if (['START_ROLL', 'START_ROLLING'].includes(madn.phase) && madn.openingRoundPlayers.length) {
+        const openingPlayerIndex = madn.players.findIndex(player =>
+            player.id === madn.openingRoundPlayers[madn.openingRollIndex]);
+        if (openingPlayerIndex >= 0) madn.currentIdx = openingPlayerIndex;
+    }
     madn.rules = remote.rules || madn.rules;
     madn.rankings = (remote.rankings || []).map(id => madn.players.find(p => p.id === id)).filter(Boolean);
     applyDiceRotation(madn.dice);
+    document.getElementById('dice-cube').classList.toggle('rolling', madn.phase === 'START_ROLLING');
     const p = madn.players[madn.currentIdx];
     madn.validMoves = (madn.phase === 'SELECT_PIECE' && p && canControlMadn(p)) ? getMadnValidMoves(p, madn.dice) : [];
     if (madn.phase === 'GAME_OVER' && madn.rankings.length > 0) showVictoryModal(false);
@@ -3827,7 +4073,7 @@ function hasMadnThreeRolls(player) {
 
 function getMadnTrackOccupant(globalIdx) {
     for (const p of madn.players) {
-        const def = MADN_DEFS[p.id];
+        const def = getMadnColorDefinition(p);
         for (const piece of p.pieces) {
             if (piece.progress >= 0 && piece.progress <= 39 && (def.startOffset + piece.progress) % 40 === globalIdx) {
                 return { player: p, piece };
@@ -3838,7 +4084,7 @@ function getMadnTrackOccupant(globalIdx) {
 }
 
 function getMadnValidMoves(player, dice) {
-    const def = MADN_DEFS[player.id];
+    const def = getMadnColorDefinition(player);
     const hasHouse = player.pieces.some(p => p.progress === -1);
     const startPiece = player.pieces.find(p => p.progress === 0);
 
@@ -3906,9 +4152,107 @@ function beginMadnTurn() {
     }
 }
 
+function getMadnOpeningPlayer() {
+    const playerId = madn.openingRoundPlayers[madn.openingRollIndex];
+    return madn.players.find(player => player.id === playerId) || null;
+}
+
+function scheduleMadnOpeningRoll(player) {
+    if (online.active || !player || !player.isAI) return;
+    const token = madnOpeningRollToken;
+    setTimeout(() => {
+        if (token === madnOpeningRollToken && hub.gameType === 'madn' && madn.phase === 'START_ROLL'
+            && getMadnOpeningPlayer()?.id === player.id) {
+            performMadnOpeningRoll();
+        }
+    }, 540);
+}
+
+function beginMadnOpeningRound(playerIds) {
+    madnOpeningRollToken++;
+    document.getElementById('dice-cube').classList.remove('rolling');
+    madn.openingRoundPlayers = playerIds.slice();
+    madn.openingRollIndex = 0;
+    madn.openingRolls = {};
+    madn.currentIdx = madn.players.findIndex(player => player.id === playerIds[0]);
+    madn.phase = 'START_ROLL';
+    madn.validMoves = [];
+    madn.hoveredMove = null;
+    refreshAllUI();
+    renderMadnBoard();
+    scheduleMadnOpeningRoll(getMadnOpeningPlayer());
+}
+
+async function performMadnOpeningRoll() {
+    const player = getMadnOpeningPlayer();
+    if (!player || madn.phase !== 'START_ROLL'
+        || (online.active && !canControlMadn(player))) return;
+    const token = madnOpeningRollToken;
+
+    madn.phase = 'START_ROLLING';
+    refreshAllUI();
+    sfx.diceRoll();
+    const cube = document.getElementById('dice-cube');
+    cube.classList.add('rolling');
+    const rolled = Math.floor(Math.random() * 6) + 1;
+    const animation = new Promise(resolve => setTimeout(resolve, 460));
+    const sync = online.active ? pushOnlineState() : Promise.resolve();
+    await Promise.all([animation, sync]);
+
+    if (token !== madnOpeningRollToken || hub.gameType !== 'madn' || madn.phase !== 'START_ROLLING'
+        || getMadnOpeningPlayer()?.id !== player.id) return;
+
+    cube.classList.remove('rolling');
+    applyDiceRotation(rolled);
+    madn.dice = rolled;
+    madn.openingRolls[player.id] = rolled;
+    if (rolled === 6) sfx.sixRolled();
+    logEvent(`${player.name} würfelt eine ${rolled} für den Start.`, getMadnColorDefinition(player).light);
+
+    if (madn.openingRollIndex + 1 < madn.openingRoundPlayers.length) {
+        madn.openingRollIndex++;
+        madn.currentIdx = madn.players.findIndex(candidate =>
+            candidate.id === madn.openingRoundPlayers[madn.openingRollIndex]);
+        madn.phase = 'START_ROLL';
+        refreshAllUI();
+        renderMadnBoard();
+        pushOnlineState();
+        scheduleMadnOpeningRoll(getMadnOpeningPlayer());
+        return;
+    }
+
+    const highestRoll = Math.max(...madn.openingRoundPlayers.map(id => madn.openingRolls[id]));
+    const highestRollers = madn.openingRoundPlayers.filter(id => madn.openingRolls[id] === highestRoll);
+    if (highestRollers.length > 1) {
+        const tiedNames = highestRollers
+            .map(id => madn.players.find(candidate => candidate.id === id)?.name)
+            .filter(Boolean)
+            .join(', ');
+        logEvent(`Gleichstand mit ${highestRoll}. ${tiedNames} würfeln erneut.`, '#fcd34d');
+        beginMadnOpeningRound(highestRollers);
+        pushOnlineState();
+        return;
+    }
+
+    const starter = madn.players.find(player => player.id === highestRollers[0]);
+    madn.currentIdx = madn.players.indexOf(starter);
+    madn.openingRoundPlayers = [];
+    madn.openingRollIndex = 0;
+    madn.openingRolls = {};
+    madn.rollsUsed = 0;
+    logEvent(`${starter.name} hat die höchste Zahl gewürfelt und beginnt.`, getMadnColorDefinition(starter).light);
+    beginMadnTurn();
+    pushOnlineState();
+}
+
 function onMadnRollPress() {
     const p = madn.players[madn.currentIdx];
-    if (hub.gameType !== 'madn' || !p || madn.phase !== 'WAIT_ROLL' || !canControlMadn(p)) return;
+    if (hub.gameType !== 'madn' || !p || !canControlMadn(p)) return;
+    if (madn.phase === 'START_ROLL') {
+        performMadnOpeningRoll();
+        return;
+    }
+    if (madn.phase !== 'WAIT_ROLL') return;
     performMadnRoll();
 }
 
@@ -3938,7 +4282,7 @@ function performMadnRoll() {
         madn.dice = rolled;
         const p = madn.players[madn.currentIdx];
         if (rolled === 6) sfx.sixRolled();
-        logEvent(`${p.name} würfelt eine ${rolled}.`, MADN_DEFS[p.id].light);
+        logEvent(`${p.name} würfelt eine ${rolled}.`, getMadnColorDefinition(p).light);
 
         const moves = getMadnValidMoves(p, rolled);
         madn.validMoves = moves;
@@ -3994,8 +4338,9 @@ function animateMadnMove(move) {
     const player = madn.players.find(p => p.id === move.playerId);
     const piece = player.pieces.find(p => p.id === move.pieceId);
     const path = move.fromProgress === -1
-        ? [getMadnPieceGrid(player.id, -1, piece.id), getMadnPieceGrid(player.id, 0, piece.id)]
-        : Array.from({ length: move.toProgress - move.fromProgress + 1 }, (_, k) => getMadnPieceGrid(player.id, move.fromProgress + k, piece.id));
+        ? [getMadnPieceGrid(getMadnColorId(player), -1, piece.id), getMadnPieceGrid(getMadnColorId(player), 0, piece.id)]
+        : Array.from({ length: move.toProgress - move.fromProgress + 1 }, (_, k) =>
+            getMadnPieceGrid(getMadnColorId(player), move.fromProgress + k, piece.id));
 
     let step = 0;
     function nextHop() {
@@ -4027,12 +4372,12 @@ function animateMadnMove(move) {
 function completeMadnMove(player, piece, move) {
     piece.progress = move.toProgress;
     if (move.captured) {
-        const g = getMadnPieceGrid(player.id, move.toProgress, piece.id);
+        const g = getMadnPieceGrid(getMadnColorId(player), move.toProgress, piece.id);
         const px = madnGridToPx(g.x, g.y);
         move.captured.piece.progress = -1;
         sfx.capture();
         if (!document.getElementById('game-view').classList.contains('madn-3d')) {
-            spawnParticles(px.x, px.y, MADN_DEFS[move.captured.player.id].color);
+            spawnParticles(px.x, px.y, getMadnColorDefinition(move.captured.player).color);
         }
         logEvent(`💥 ${player.name} wirft ${move.captured.player.name} raus!`, '#f87171');
     } else if (move.isEnterGoal) {
@@ -4082,12 +4427,13 @@ function renderMadnBoard() {
     if (madn3dRenderer && document.getElementById('game-view').classList.contains('madn-3d')) {
         const pieces = [];
         madn.players.forEach(player => player.pieces.forEach(piece => {
-            const position = getMadnPieceGrid(player.id, piece.progress, piece.id);
+            const colorId = getMadnColorId(player);
+            const position = getMadnPieceGrid(colorId, piece.progress, piece.id);
             const animating = madn.animPiece &&
                 madn.animPiece.playerId === player.id &&
                 madn.animPiece.pieceId === piece.id;
             pieces.push({
-                playerId: player.id,
+                playerId: colorId,
                 pieceId: piece.id,
                 x: animating ? (madn.animPiece.x - metrics.pad) / metrics.cell : position.x,
                 y: animating ? (madn.animPiece.y - metrics.pad) / metrics.cell : position.y,
@@ -4096,7 +4442,8 @@ function renderMadnBoard() {
             });
         }));
         const destinations = madn.validMoves.map(move => {
-            const point = getMadnPieceGrid(move.playerId, move.toProgress, move.pieceId);
+            const player = madn.players.find(candidate => candidate.id === move.playerId);
+            const point = getMadnPieceGrid(getMadnColorId(player), move.toProgress, move.pieceId);
             return { x: point.x, y: point.y, captured: !!move.captured };
         });
         madn3dRenderer.render({ pieces, destinations });
@@ -4170,7 +4517,8 @@ function renderMadnBoard() {
 
     if (madn.phase === 'SELECT_PIECE') {
         madn.validMoves.forEach(m => {
-            const g = getMadnPieceGrid(m.playerId, m.toProgress, m.pieceId);
+            const player = madn.players.find(candidate => candidate.id === m.playerId);
+            const g = getMadnPieceGrid(getMadnColorId(player), m.toProgress, m.pieceId);
             const p = madnGridToPx(g.x, g.y);
             ctx.save();
             ctx.beginPath(); ctx.arc(p.x, p.y, cell * 0.4, 0, Math.PI * 2);
@@ -4185,10 +4533,10 @@ function renderMadnBoard() {
     }
 
     madn.players.forEach(pl => {
-        const def = MADN_DEFS[pl.id];
+        const def = getMadnColorDefinition(pl);
         pl.pieces.forEach(pc => {
             const anim = madn.animPiece && madn.animPiece.playerId === pl.id && madn.animPiece.pieceId === pc.id;
-            const gp = getMadnPieceGrid(pl.id, pc.progress, pc.id);
+            const gp = getMadnPieceGrid(getMadnColorId(pl), pc.progress, pc.id);
             const base = madnGridToPx(gp.x, gp.y);
             const px = anim ? madn.animPiece.x : base.x;
             const py = (anim ? madn.animPiece.y : base.y) - (anim ? madn.animPiece.lift : 0);
@@ -5035,7 +5383,8 @@ madn3dCanvas.addEventListener('madn3dselect', event => {
         if (candidate.playerId !== player.id) return false;
         if (event.detail.type === 'piece') return candidate.pieceId === event.detail.pieceId;
         if (event.detail.type !== 'destination') return false;
-        const destination = getMadnPieceGrid(candidate.playerId, candidate.toProgress, candidate.pieceId);
+        const candidatePlayer = madn.players.find(current => current.id === candidate.playerId);
+        const destination = getMadnPieceGrid(getMadnColorId(candidatePlayer), candidate.toProgress, candidate.pieceId);
         return destination.x === event.detail.x && destination.y === event.detail.y;
     });
     if (move) animateMadnMove(move);
@@ -5053,8 +5402,10 @@ canvas.addEventListener('pointerdown', (e) => {
         const hitR = metrics.cell * 0.62;
         for (const m of madn.validMoves) {
             const pc = p.pieces.find(x => x.id === m.pieceId);
-            const cur = madnGridToPx(getMadnPieceGrid(p.id, pc.progress, pc.id).x, getMadnPieceGrid(p.id, pc.progress, pc.id).y);
-            const dst = madnGridToPx(getMadnPieceGrid(p.id, m.toProgress, pc.id).x, getMadnPieceGrid(p.id, m.toProgress, pc.id).y);
+            const curPosition = getMadnPieceGrid(getMadnColorId(p), pc.progress, pc.id);
+            const destination = getMadnPieceGrid(getMadnColorId(p), m.toProgress, pc.id);
+            const cur = madnGridToPx(curPosition.x, curPosition.y);
+            const dst = madnGridToPx(destination.x, destination.y);
             if (Math.hypot(px - cur.x, py - cur.y) <= hitR || Math.hypot(px - dst.x, py - dst.y) <= hitR) {
                 animateMadnMove(m);
                 return;
@@ -5086,6 +5437,25 @@ function deselectBoardSelection() {
 }
 
 window.addEventListener('keydown', (e) => {
+    if (hub.view === 'GAME' && hub.gameType === 'pacman') {
+        const key = e.key.toLowerCase();
+        const direction = {
+            arrowup: 'up', w: 'up',
+            arrowleft: 'left', a: 'left',
+            arrowdown: 'down', s: 'down',
+            arrowright: 'right', d: 'right'
+        }[key];
+        if (direction) {
+            e.preventDefault();
+            controlPacman(direction);
+            return;
+        }
+        if (key === ' ' || key === 'p') {
+            e.preventDefault();
+            togglePacmanPause();
+            return;
+        }
+    }
     if (e.code === 'Space' && hub.view === 'GAME' && hub.gameType === 'madn' && document.getElementById('setup-modal').classList.contains('hidden')) {
         e.preventDefault();
         onMadnRollPress();
@@ -5102,7 +5472,7 @@ function showVictoryModal(playSound) {
         document.getElementById('victory-winner-text').textContent = `${champ.name} gewinnt das Spiel!`;
         const badges = ['🥇 1. Platz', '🥈 2. Platz', '🥉 3. Platz', '4. Platz'];
         madn.rankings.forEach((p, idx) => {
-            const def = MADN_DEFS[p.id];
+            const def = getMadnColorDefinition(p);
             listEl.innerHTML += `<div class="ranking-row"><span><strong>${badges[idx]}</strong> • ${p.name}</span><span class="player-color-dot" style="background:${def.color}"></span></div>`;
         });
     } else if (hub.gameType === 'muehle') {
@@ -5235,10 +5605,11 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
         madn.started = false;
         madn.hostSeat = mySeat;
         madn.players = [{
-            id: mySeat, name: playerNameForSeat, role: 'human', isAI: false, finished: false,
+            id: mySeat, colorId: mySeat, name: playerNameForSeat, role: 'human', isAI: false, finished: false,
             pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
         }];
         madn.currentIdx = 0; madn.dice = 6; madn.rollsUsed = 0; madn.phase = 'WAIT_ROLL';
+        madn.openingRoundPlayers = []; madn.openingRollIndex = 0; madn.openingRolls = {};
         madn.rankings = []; madn.validMoves = []; madn.animPiece = null;
         madn.rules = {
             threeRolls: document.getElementById('rule-three-rolls')?.checked ?? true,
@@ -5774,21 +6145,27 @@ function startLocalGame() {
         for (let i = 0; i < 4; i++) {
             const role = document.getElementById(`slot-role-${i}`).value;
             if (role !== 'none') {
+                const colorId = Number(document.getElementById(`slot-color-${i}`).value);
                 const nameInput = document.getElementById(`slot-name-${i}`);
                 const customName = role === 'human'
                     ? normalizeUnoPlayerName(nameInput?.value, i)
-                    : MADN_DEFS[i].name;
+                    : MADN_DEFS[colorId].name;
                 list.push({
-                    id: i, name: customName, role, isAI: role !== 'human', finished: false,
+                    id: colorId, colorId, name: customName, role, isAI: role !== 'human', finished: false,
                     pieces: [{ id: 0, progress: -1 }, { id: 1, progress: -1 }, { id: 2, progress: -1 }, { id: 3, progress: -1 }]
                 });
             }
         }
-        if (list.length < 2) {
-            document.getElementById('setup-error').classList.remove('hidden');
+        if (list.length < 2 || new Set(list.map(player => player.colorId)).size !== list.length) {
+            const setupError = document.getElementById('setup-error');
+            setupError.textContent = list.length < 2
+                ? 'Bitte aktiviere mindestens 2 Spieler!'
+                : 'Jede aktive Person braucht eine eigene Farbe.';
+            setupError.classList.remove('hidden');
             return;
         }
         madn.players = list; madn.currentIdx = 0; madn.dice = 6; madn.rollsUsed = 0;
+        madn.openingRoundPlayers = []; madn.openingRollIndex = 0; madn.openingRolls = {};
         madn.rankings = []; madn.validMoves = []; madn.animPiece = null;
         madn.rules = {
             threeRolls: document.getElementById('rule-three-rolls').checked,
@@ -5801,7 +6178,7 @@ function startLocalGame() {
         document.getElementById('game-log').innerHTML = '';
         logEvent('🎲 Neue Partie Mensch ärgere dich nicht gestartet!', '#fcd34d');
         requestScreenWakeLock();
-        beginMadnTurn();
+        beginMadnOpeningRound(madn.players.map(player => player.id));
     } else if (gType === 'muehle') {
         muehle.playerIds = [1, 2];
         muehle.hostSeat = null;
@@ -6017,33 +6394,87 @@ function refreshAllUI() {
 
     const madnBox = document.getElementById('madn-controls');
     const boardBox = document.getElementById('board-hint-box');
+    const pacmanBox = document.getElementById('pacman-controls');
     const grid = document.getElementById('players-grid');
 
-    if (hub.gameType === 'madn') {
+    if (hub.gameType === 'pacman') {
+        madnBox.classList.add('hidden');
+        boardBox.classList.add('hidden');
+        pacmanBox.classList.remove('hidden');
+        grid.className = 'players-grid';
+        const state = PacmanGame.getSnapshot();
+        const status = state.status === 'won' ? 'Gewonnen'
+            : state.status === 'lost' ? 'Spiel vorbei'
+                : state.paused ? 'Pause' : 'Im Spiel';
+        document.getElementById('turn-badge-dot').style.backgroundColor = '#ffe600';
+        document.getElementById('turn-player-label').textContent = 'Pac-Man';
+        document.getElementById('status-badge').textContent = status;
+        document.getElementById('status-badge').className = 'badge-pill';
+        document.getElementById('pacman-hint').textContent = state.status === 'won'
+            ? 'Labyrinth geschafft! Starte eine neue Runde, wenn du möchtest.'
+            : state.status === 'lost'
+                ? 'Keine Leben mehr. Starte neu und versuche es noch einmal.'
+                : state.paused
+                    ? 'Pausiert. Drücke P oder tippe auf Fortsetzen.'
+                    : `Punkte sammeln: ${state.dotsLeft} verbleibend.`;
+        document.getElementById('pacman-pause').textContent = state.paused ? '▶ Fortsetzen' : '⏸ Pause';
+        document.getElementById('pacman-pause').disabled = state.status !== 'running';
+        grid.innerHTML = `<div class="player-card active">
+            <span class="player-card-name">Punkte</span>
+            <div class="player-card-stats"><strong>${state.score}</strong></div>
+        </div>
+        <div class="player-card">
+            <span class="player-card-name">Leben</span>
+            <div class="player-card-stats"><strong>${'● '.repeat(state.lives).trim() || '0'}</strong></div>
+        </div>`;
+    } else if (hub.gameType === 'madn') {
+        pacmanBox.classList.add('hidden');
         madnBox.classList.remove('hidden');
         boardBox.classList.add('hidden');
         grid.className = 'players-grid four-cols';
 
         const p = madn.players[madn.currentIdx];
         if (!p) return;
-        const def = MADN_DEFS[p.id];
+        const def = getMadnColorDefinition(p);
         const mine = canControlMadn(p);
+        const openingRoll = madn.phase === 'START_ROLL' || madn.phase === 'START_ROLLING';
         document.getElementById('turn-badge-dot').style.backgroundColor = def.color;
-        document.getElementById('turn-player-label').textContent = `${p.name} (${formatRoleName(p.role, p.id === online.mySeat)})`;
+        document.getElementById('turn-player-label').textContent = openingRoll
+            ? `${p.name} · Startwurf`
+            : `${p.name} (${formatRoleName(p.role, p.id === online.mySeat)})`;
         document.getElementById('madn-minimal-dot').style.backgroundColor = def.color;
         document.getElementById('madn-minimal-name').textContent = p.name;
         const minimalRoll = document.getElementById('madn-minimal-roll');
-        minimalRoll.disabled = !(madn.phase === 'WAIT_ROLL' && mine);
+        minimalRoll.disabled = !(openingRoll && madn.phase === 'START_ROLL' && mine)
+            && !(madn.phase === 'WAIT_ROLL' && mine);
+        minimalRoll.textContent = madn.phase === 'START_ROLL' ? '🎲 Startwurf' : '🎲 Würfeln';
 
         const maxR = hasMadnThreeRolls(p) ? 3 : 1;
         const att = Math.min(maxR, madn.rollsUsed + (madn.phase === 'WAIT_ROLL' ? 1 : 0));
         const stBadge = document.getElementById('status-badge');
-        stBadge.textContent = `Versuch ${att}/${maxR}`;
+        stBadge.textContent = madn.phase === 'START_ROLLING'
+            ? 'Würfelt …'
+            : madn.phase === 'START_ROLL'
+                ? `Startwurf ${madn.openingRollIndex + 1}/${madn.openingRoundPlayers.length}`
+                : `Versuch ${att}/${maxR}`;
         stBadge.className = 'badge-pill';
 
         const btnRoll = document.getElementById('btn-roll');
         const hint = document.getElementById('madn-hint');
-        if (madn.phase === 'WAIT_ROLL' && mine) {
+        btnRoll.textContent = madn.phase === 'START_ROLL' ? '🎲 Startwurf' : '🎲 Würfeln';
+        if (madn.phase === 'START_ROLL' && mine) {
+            btnRoll.disabled = false;
+            btnRoll.classList.add('btn-roll-active');
+            hint.textContent = 'Würfle, um zu bestimmen, wer beginnt. Bei Gleichstand würfeln die Betroffenen erneut.';
+        } else if (madn.phase === 'START_ROLL') {
+            btnRoll.disabled = true;
+            btnRoll.classList.remove('btn-roll-active');
+            hint.textContent = `${p.name} ist mit dem Startwurf an der Reihe.`;
+        } else if (madn.phase === 'START_ROLLING') {
+            btnRoll.disabled = true;
+            btnRoll.classList.remove('btn-roll-active');
+            hint.textContent = `${p.name} würfelt um den Start …`;
+        } else if (madn.phase === 'WAIT_ROLL' && mine) {
             btnRoll.disabled = false;
             btnRoll.classList.add('btn-roll-active');
             hint.textContent = 'Tippe auf Würfeln!';
@@ -6055,7 +6486,7 @@ function refreshAllUI() {
 
         grid.innerHTML = '';
         madn.players.forEach((pl, idx) => {
-            const pDef = MADN_DEFS[pl.id];
+            const pDef = getMadnColorDefinition(pl);
             const goal = pl.pieces.filter(x => x.progress >= 40).length;
             const active = idx === madn.currentIdx && madn.phase !== 'GAME_OVER';
             grid.innerHTML += `
@@ -6070,6 +6501,7 @@ function refreshAllUI() {
                 </div>`;
         });
     } else if (hub.gameType === 'muehle') {
+        pacmanBox.classList.add('hidden');
         madnBox.classList.add('hidden');
         boardBox.classList.remove('hidden');
         grid.className = 'players-grid';
@@ -6118,6 +6550,7 @@ function refreshAllUI() {
                 </div>`;
         });
     } else if (hub.gameType === 'dame') {
+        pacmanBox.classList.add('hidden');
         madnBox.classList.add('hidden');
         boardBox.classList.remove('hidden');
         grid.className = 'players-grid';
@@ -6157,6 +6590,7 @@ function refreshAllUI() {
                 </div>`;
         });
     } else {
+        pacmanBox.classList.add('hidden');
         madnBox.classList.add('hidden');
         boardBox.classList.remove('hidden');
         grid.className = 'players-grid';
