@@ -204,7 +204,12 @@
         maze[playerStart.y][playerStart.x] = ' ';
         score = 0;
         lives = 3;
-        dotsLeft = maze.flat().filter(cell => cell === '.' || cell === 'o').length;
+        dotsLeft = 0;
+        for (const row of maze) {
+            for (const cell of row) {
+                if (cell === '.' || cell === 'o') dotsLeft++;
+            }
+        }
         powerTime = 0;
         paused = false;
         status = 'running';

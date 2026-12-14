@@ -2490,14 +2490,60 @@ function enterGameView() {
     }
 }
 
+let pacmanModulePromise = null;
+function isPacmanModuleReady() {
+    return window.PacmanGame
+        && ['start', 'update', 'render', 'setDirection', 'togglePause', 'getSnapshot']
+            .every(method => typeof window.PacmanGame[method] === 'function');
+}
+
+function ensurePacmanModule() {
+    if (isPacmanModuleReady()) return Promise.resolve();
+    if (pacmanModulePromise) return pacmanModulePromise;
+
+    pacmanModulePromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = new URL('./pacman.js?v=71', document.baseURI).href;
+        script.async = true;
+        script.onload = () => isPacmanModuleReady()
+            ? resolve()
+            : reject(new Error('Das Pac-Man-Modul wurde unvollständig geladen.'));
+        script.onerror = () => reject(new Error('pacman.js konnte nicht geladen werden.'));
+        document.head.appendChild(script);
+    }).catch(error => {
+        pacmanModulePromise = null;
+        throw error;
+    });
+
+    return pacmanModulePromise;
+}
+
 function startPacman() {
-    hub.gameType = 'pacman';
-    PacmanGame.start();
-    enterGameView();
-    document.getElementById('game-log').innerHTML = '';
-    logEvent('🟡 Pac-Man gestartet – sammle alle Punkte!', '#38d9e8');
-    refreshAllUI();
-    renderActiveBoard();
+    const launch = () => {
+        if (!isPacmanModuleReady()) throw new Error('Das Pac-Man-Modul ist nicht verfügbar.');
+        window.PacmanGame.start();
+        hub.gameType = 'pacman';
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('🟡 Pac-Man gestartet – sammle alle Punkte!', '#38d9e8');
+        refreshAllUI();
+        renderActiveBoard();
+    };
+    const reportFailure = error => {
+        console.error('Pac-Man konnte nicht gestartet werden:', error);
+        showGameCollectionMessage('Pac-Man konnte nicht geladen werden. Bitte schließe die PWA und öffne sie online erneut.');
+    };
+
+    if (isPacmanModuleReady()) {
+        try {
+            launch();
+        } catch (error) {
+            reportFailure(error);
+        }
+        return;
+    }
+
+    ensurePacmanModule().then(launch).catch(reportFailure);
 }
 
 function controlPacman(direction) {
