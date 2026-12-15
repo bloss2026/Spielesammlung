@@ -1528,7 +1528,6 @@ function applySlfRemote(payload) {
             && Number.isInteger(payload.round) && payload.round >= 1 && payload.round <= SLF_TOTAL_ROUNDS
             && Number.isFinite(Number(payload.roundStartedAt))
             && SLF_LETTERS.includes(payload.letter)
-            && (payload.phase === 'writing' || submittedPlayers.length === playerIds.length)
             && (payload.phase !== 'voting' || reviewSubmittedPlayers.length === playerIds.length)
             && (!['results', 'finished'].includes(payload.phase)
                 || reviewSubmittedPlayers.length === 0 || reviewSubmittedPlayers.length === playerIds.length);
@@ -1608,6 +1607,7 @@ function applySlfRemote(payload) {
     slf.scoresByPlayer = Object.fromEntries(playerIds.map(id => [id, scoresByPlayer[id] || 0]));
     slf.roundScoresByPlayer = Object.fromEntries(playerIds.map(id => [id, roundScoresByPlayer[id] || 0]));
     slf.running = payload.started && ['writing', 'review', 'voting'].includes(payload.phase);
+    if (previousPhase === 'writing' && payload.phase !== 'writing') cancelSlfDraftSave();
     if (payload.phase !== 'writing') slf.submissionPending = false;
     if (payload.phase !== 'review') slf.reviewPending = false;
     if (payload.phase !== 'voting') slf.votePending = false;
@@ -1616,7 +1616,9 @@ function applySlfRemote(payload) {
         ? Math.max(0, Math.ceil((Number(payload.roundStartedAt) + phaseDuration * 1000 - Date.now()) / 1000))
         : 0;
     if (previousRound !== slf.round) {
+        cancelSlfDraftSave();
         slf.draftAnswers = {};
+        slf.draftSaveErrorRound = null;
         slf.challengeDraft = {};
         slf.voteDraft = {};
     } else if (previousPhase !== payload.phase && payload.phase === 'review') {
@@ -2366,6 +2368,10 @@ const slf = {
     scoresByPlayer: {},
     roundScoresByPlayer: {},
     draftAnswers: {},
+    draftSaveTimer: null,
+    draftSavePending: false,
+    draftSaveQueued: false,
+    draftSaveErrorRound: null,
     challengeDraft: {},
     voteDraft: {},
     submissionPending: false,
@@ -2415,6 +2421,7 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false, fromHisto
     onlineSyncTimer = null;
     if (memory.resolveTimer) clearTimeout(memory.resolveTimer);
     memory.resolveTimer = null;
+    cancelSlfDraftSave();
     if (slf.timerId) clearInterval(slf.timerId);
     slf.timerId = null;
     slf.timerRoundKey = null;
@@ -2808,7 +2815,7 @@ function openGameSetup(gameType, tab = 'local') {
             ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
                 + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
             : gameType === 'slf'
-                ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql und SlfSixPlayerRoundsMigration.sql noch SlfManualReviewMigration.sql aus.'
+                ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql, SlfSixPlayerRoundsMigration.sql und SlfManualReviewMigration.sql SlfDraftSyncMigration.sql aus. Diese Migration ersetzt eine eventuell bereits ausgeführte SlfAnswerCollectionMigration.sql.'
                 : ['memory', 'wordchain'].includes(gameType)
                     ? 'Für neue Online-Spieltypen müssen OnlinePlayerAssignmentMigration.sql, AdditionalGamesMigration.sql und SingleOpenOnlineRoomMigration.sql in dieser Reihenfolge ausgeführt werden.'
                     : ['connect4', 'kniffel', 'battleship'].includes(gameType)
@@ -6007,6 +6014,7 @@ async function stopSlfRound() {
         const input = document.getElementById(`slf-answer-${index}`);
         answers[category] = input ? input.value.trim() : '';
     });
+    cancelSlfDraftSave();
 
     slf.submissionPending = true;
     const submitButton = document.getElementById('slf-submit');
@@ -6028,6 +6036,71 @@ async function stopSlfRound() {
         slf.submissionPending = false;
         showOnlineError(error.message || String(error));
         if (slf.phase === 'writing') renderSlfPanel();
+    }
+}
+
+function cancelSlfDraftSave() {
+    if (slf.draftSaveTimer) clearTimeout(slf.draftSaveTimer);
+    slf.draftSaveTimer = null;
+    slf.draftSaveQueued = false;
+}
+
+function queueSlfDraftSave() {
+    if (!online.active || hub.gameType !== 'slf' || slf.phase !== 'writing'
+        || slf.submittedPlayers.includes(online.mySeat)) return;
+    slf.draftSaveQueued = true;
+    if (slf.draftSaveTimer) clearTimeout(slf.draftSaveTimer);
+    slf.draftSaveTimer = setTimeout(() => {
+        slf.draftSaveTimer = null;
+        saveSlfDraft();
+    }, 150);
+}
+
+async function saveSlfDraft() {
+    if (slf.draftSavePending || !slf.draftSaveQueued
+        || !online.active || hub.gameType !== 'slf' || slf.phase !== 'writing'
+        || slf.submittedPlayers.includes(online.mySeat)) return;
+
+    slf.draftSaveQueued = false;
+    const round = slf.round;
+    const answers = {};
+    slf.categories.forEach((category, index) => {
+        const input = document.getElementById(`slf-answer-${index}`);
+        answers[category] = input ? input.value.trim() : slf.draftAnswers[category] || '';
+    });
+    slf.draftSavePending = true;
+    try {
+        const { error } = await sbClient.rpc('save_slf_draft', {
+            p_room_code: online.roomCode,
+            p_seat: online.mySeat,
+            p_round: round,
+            p_answers: answers
+        });
+        if (error && online.active && hub.gameType === 'slf'
+            && slf.round === round && slf.phase === 'writing'
+            && slf.draftSaveErrorRound !== round) {
+            slf.draftSaveErrorRound = round;
+            showOnlineError(error.message);
+        } else if (!error && slf.round === round) {
+            slf.draftSaveErrorRound = null;
+        }
+    } catch (error) {
+        if (online.active && hub.gameType === 'slf'
+            && slf.round === round && slf.phase === 'writing'
+            && slf.draftSaveErrorRound !== round) {
+            slf.draftSaveErrorRound = round;
+            showOnlineError(error.message || String(error));
+        }
+    } finally {
+        slf.draftSavePending = false;
+        if (slf.draftSaveQueued && online.active && hub.gameType === 'slf'
+            && slf.phase === 'writing') {
+            if (slf.draftSaveTimer) clearTimeout(slf.draftSaveTimer);
+            slf.draftSaveTimer = setTimeout(() => {
+                slf.draftSaveTimer = null;
+                saveSlfDraft();
+            }, 100);
+        }
     }
 }
 
@@ -7319,7 +7392,7 @@ function renderSlfPanel() {
                 </label>
             `).join('')}
         </div>
-        <p id="slf-round-status" role="status">Mit der ersten Abgabe endet die Schreibrunde für alle.</p>
+        <p id="slf-round-status" role="status">Deine Eingaben werden gespeichert. Mit der ersten Abgabe endet die Schreibrunde für alle.</p>
         <div class="slf-actions">
             <button id="slf-submit" onclick="stopSlfRound()" class="btn-primary-lg"
                 ${mySubmission || slf.submissionPending ? 'disabled' : ''}>
@@ -7336,6 +7409,7 @@ function renderSlfPanel() {
         input.value = slf.draftAnswers[category] || '';
         input.addEventListener('input', () => {
             slf.draftAnswers[category] = input.value;
+            queueSlfDraftSave();
         });
     });
 
