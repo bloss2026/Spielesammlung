@@ -1203,6 +1203,8 @@ let onlineStateRevision = 0;
 let onlineStartPending = false;
 let onlineRoomLookupVersion = 0;
 let onlineBackGuardArmed = false;
+let madnChatChannel = null;
+let madnChatReady = false;
 const online = {
     active: false,
     isHost: false,
@@ -1223,6 +1225,137 @@ function initSupabase() {
 function startOnlineSync() {
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
     onlineSyncTimer = setInterval(syncOnlineStateNow, 1500);
+}
+
+function syncMadnOnlineChatVisibility() {
+    const isMadnOnline = online.active && hub.gameType === 'madn';
+    document.getElementById('madn-chat-toggle').classList.toggle('hidden', !isMadnOnline);
+    if (!isMadnOnline) {
+        document.getElementById('madn-online-chat').classList.add('hidden');
+        document.getElementById('madn-chat-toggle').setAttribute('aria-expanded', 'false');
+    }
+}
+
+function toggleMadnOnlineChat(open) {
+    const panel = document.getElementById('madn-online-chat');
+    const shouldOpen = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !shouldOpen);
+    document.getElementById('madn-chat-toggle').classList.toggle('hidden', shouldOpen);
+    document.getElementById('madn-chat-toggle').setAttribute('aria-expanded', String(shouldOpen));
+    if (shouldOpen) document.getElementById('madn-chat-input').focus();
+}
+
+function appendMadnChatMessage(payload) {
+    if (!payload || !Number.isInteger(payload.seat) || payload.seat < 0 || payload.seat > 3
+        || typeof payload.text !== 'string') return;
+    const player = madn.players.find(candidate => candidate.id === payload.seat);
+    if (!player && typeof payload.name !== 'string') return;
+    const text = payload.text.trim().slice(0, 300);
+    if (!text) return;
+
+    const list = document.getElementById('madn-chat-messages');
+    const item = document.createElement('li');
+    item.className = 'madn-chat-message';
+    item.classList.toggle('is-mine', payload.seat === online.mySeat);
+    const meta = document.createElement('div');
+    meta.className = 'madn-chat-meta';
+    const name = document.createElement('strong');
+    name.textContent = normalizeUnoPlayerName(player ? player.name : payload.name, payload.seat + 1);
+    const time = document.createElement('time');
+    const timestamp = new Date(Number.isFinite(payload.sentAt) ? payload.sentAt : Date.now());
+    const safeTimestamp = Number.isNaN(timestamp.getTime()) ? new Date() : timestamp;
+    time.dateTime = safeTimestamp.toISOString();
+    time.textContent = safeTimestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const content = document.createElement('p');
+    content.textContent = text;
+    meta.append(name, time);
+    item.append(meta, content);
+    list.appendChild(item);
+    while (list.children.length > 100) list.firstElementChild.remove();
+    list.scrollTop = list.scrollHeight;
+}
+
+function startMadnOnlineChat() {
+    if (!online.active || hub.gameType !== 'madn' || !sbClient || !online.roomCode) return;
+    stopMadnOnlineChat();
+    madnChatReady = false;
+    const list = document.getElementById('madn-chat-messages');
+    list.replaceChildren();
+    document.getElementById('madn-chat-status').textContent = 'Verbinde …';
+    document.getElementById('madn-chat-send').disabled = true;
+    syncMadnOnlineChatVisibility();
+
+    const channel = sbClient.channel(`madn-chat-${online.roomCode}`, {
+        config: { broadcast: { self: false } }
+    });
+    madnChatChannel = channel;
+    channel
+        .on('broadcast', { event: 'chat-message' }, ({ payload }) => appendMadnChatMessage(payload))
+        .subscribe(status => {
+            if (madnChatChannel !== channel) return;
+            if (status === 'SUBSCRIBED') {
+                madnChatReady = true;
+                document.getElementById('madn-chat-status').textContent = 'Verbunden';
+                document.getElementById('madn-chat-send').disabled = false;
+            } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+                madnChatReady = false;
+                document.getElementById('madn-chat-status').textContent = 'Chat-Verbindung unterbrochen.';
+                document.getElementById('madn-chat-send').disabled = true;
+                console.error(`MÄDN-Chat-Verbindung fehlgeschlagen: ${status}`);
+            }
+        });
+}
+
+function stopMadnOnlineChat() {
+    const channel = madnChatChannel;
+    madnChatChannel = null;
+    madnChatReady = false;
+    if (!channel || !sbClient) return;
+    sbClient.removeChannel(channel).then(status => {
+        if (status !== 'ok') console.error(`MÄDN-Chat-Kanal konnte nicht geschlossen werden: ${status}`);
+    }).catch(error => console.error('MÄDN-Chat-Kanal konnte nicht geschlossen werden:', error));
+}
+
+async function sendMadnChatMessage(event) {
+    event.preventDefault();
+    const input = document.getElementById('madn-chat-input');
+    const text = input.value.trim().slice(0, 300);
+    const channel = madnChatChannel;
+    if (!text) return;
+    if (!channel || !online.active || hub.gameType !== 'madn') {
+        document.getElementById('madn-chat-status').textContent = 'Chat ist nicht verbunden.';
+        return;
+    }
+
+    const sender = madn.players.find(player => player.id === online.mySeat);
+    const message = {
+        seat: online.mySeat,
+        name: sender ? sender.name : `Spieler ${online.mySeat + 1}`,
+        text,
+        sentAt: Date.now()
+    };
+    const sendButton = document.getElementById('madn-chat-send');
+    sendButton.disabled = true;
+    try {
+        const status = await channel.send({
+            type: 'broadcast',
+            event: 'chat-message',
+            payload: message
+        });
+        if (status !== 'ok') {
+            document.getElementById('madn-chat-status').textContent = 'Nachricht nicht gesendet. Verbindung prüfen.';
+            console.error(`MÄDN-Chat-Nachricht konnte nicht gesendet werden: ${status}`);
+            return;
+        }
+        appendMadnChatMessage(message);
+        input.value = '';
+        document.getElementById('madn-chat-status').textContent = 'Verbunden';
+    } catch (error) {
+        document.getElementById('madn-chat-status').textContent = 'Nachricht nicht gesendet. Verbindung prüfen.';
+        console.error('MÄDN-Chat-Nachricht konnte nicht gesendet werden:', error);
+    } finally {
+        sendButton.disabled = !madnChatReady;
+    }
 }
 
 function armOnlineBackGuard() {
@@ -1860,6 +1993,7 @@ async function createOnlineRoom() {
     armOnlineBackGuard();
     battleshipPlayerToken = gType === 'battleship' ? data.token : null;
     startOnlineSync();
+    if (gType === 'madn') startMadnOnlineChat();
     requestScreenWakeLock();
 
     closeSetupModal();
@@ -1933,6 +2067,7 @@ async function joinOnlineRoom() {
     lastOnlineVersion = joined.version;
     applyRemotePayload(joined.state);
     startOnlineSync();
+    if (gameType === 'madn') startMadnOnlineChat();
     requestScreenWakeLock();
 
     closeSetupModal();
@@ -2452,6 +2587,7 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false, fromHisto
 
     const roomCode = online.roomCode;
     const shouldDeleteRoom = online.active && online.isHost && roomCode && !roomAlreadyMissing;
+    stopMadnOnlineChat();
     online.active = false;
     online.isHost = false;
 
@@ -2484,6 +2620,7 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false, fromHisto
     slf.renderKey = null;
     slf.startPending = false;
     online.roomCode = null;
+    syncMadnOnlineChatVisibility();
     lastOnlineVersion = 0;
     battleshipPlayerToken = null;
     hub.view = 'HOME';

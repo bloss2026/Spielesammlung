@@ -3598,3 +3598,145 @@ select.ui-select, input.ui-input {
     box-sizing: border-box;
     justify-content: space-between;
 }
+
+.madn-chat-toggle,
+.madn-online-chat {
+    position: fixed;
+    z-index: 30;
+    right: max(12px, env(safe-area-inset-right));
+}
+
+.madn-chat-toggle {
+    top: max(12px, env(safe-area-inset-top));
+    min-height: 42px;
+    padding: 8px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.88);
+    color: #fff;
+    font: 700 0.9rem system-ui, sans-serif;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.madn-online-chat {
+    top: max(62px, calc(env(safe-area-inset-top) + 52px));
+    display: flex;
+    flex-direction: column;
+    width: min(340px, calc(100vw - 24px));
+    max-height: min(56dvh, 500px);
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.96);
+    color: #0f172a;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+.madn-chat-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px 8px;
+}
+
+.madn-chat-header h2 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.madn-chat-header p {
+    margin: 3px 0 0;
+    color: #64748b;
+    font-size: 0.75rem;
+}
+
+.madn-chat-close {
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 50%;
+    background: #e2e8f0;
+    color: #334155;
+    font-size: 1rem;
+}
+
+.madn-chat-messages {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 90px;
+    margin: 0;
+    padding: 8px 12px;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.madn-chat-message {
+    max-width: 90%;
+    align-self: flex-start;
+    padding: 7px 10px;
+    border-radius: 12px 12px 12px 3px;
+    background: #e2e8f0;
+    overflow-wrap: anywhere;
+}
+
+.madn-chat-message.is-mine {
+    align-self: flex-end;
+    border-radius: 12px 12px 3px 12px;
+    background: #dbeafe;
+}
+
+.madn-chat-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    color: #475569;
+    font-size: 0.7rem;
+}
+
+.madn-chat-meta time {
+    color: #64748b;
+}
+
+.madn-chat-message p {
+    margin: 2px 0 0;
+    color: #0f172a;
+    font-size: 0.86rem;
+    line-height: 1.35;
+    white-space: pre-wrap;
+}
+
+.madn-chat-form {
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.madn-chat-form input {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 9px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    color: #0f172a;
+    font: inherit;
+}
+
+.madn-chat-form button {
+    flex: 0 0 auto;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: #2563eb;
+    color: #fff;
+    font: 700 0.85rem system-ui, sans-serif;
+}
+
+.madn-chat-form button:disabled {
+    opacity: 0.5;
+}

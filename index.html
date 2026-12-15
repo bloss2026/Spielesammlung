@@ -366,6 +366,24 @@
                 </div>
             </div>
 
+            <button id="madn-chat-toggle" type="button" class="madn-chat-toggle hidden" aria-controls="madn-online-chat" aria-expanded="false" onclick="toggleMadnOnlineChat(true)">
+                💬 Chat
+            </button>
+            <section id="madn-online-chat" class="madn-online-chat hidden" aria-label="Spielerchat">
+                <header class="madn-chat-header">
+                    <div>
+                        <h2>Spielerchat</h2>
+                        <p id="madn-chat-status" role="status" aria-live="polite">Verbinde …</p>
+                    </div>
+                    <button type="button" class="madn-chat-close" aria-label="Chat schließen" onclick="toggleMadnOnlineChat(false)">✕</button>
+                </header>
+                <ol id="madn-chat-messages" class="madn-chat-messages" aria-live="polite" aria-relevant="additions"></ol>
+                <form class="madn-chat-form" onsubmit="sendMadnChatMessage(event)">
+                    <input id="madn-chat-input" type="text" maxlength="300" autocomplete="off" placeholder="Nachricht schreiben …" aria-label="Chatnachricht">
+                    <button id="madn-chat-send" type="submit" disabled>Senden</button>
+                </form>
+            </section>
+
             <div id="madn-minimal-controls" class="madn-minimal-controls hidden" aria-label="Spielsteuerung">
                 <button id="madn-minimal-home" type="button" onclick="goHome()" title="Zur Spielauswahl">← Spiele</button>
                 <span id="madn-minimal-dot" class="madn-minimal-dot"></span>
