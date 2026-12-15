@@ -3610,10 +3610,10 @@ select.ui-select, input.ui-input {
     top: max(12px, env(safe-area-inset-top));
     min-height: 42px;
     padding: 8px 14px;
-    border: 1px solid rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(246, 216, 160, 0.65);
     border-radius: 999px;
-    background: rgba(15, 23, 42, 0.88);
-    color: #fff;
+    background: rgba(18, 55, 46, 0.94);
+    color: #fef3c7;
     font: 700 0.9rem system-ui, sans-serif;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
@@ -3622,13 +3622,13 @@ select.ui-select, input.ui-input {
     top: max(62px, calc(env(safe-area-inset-top) + 52px));
     display: flex;
     flex-direction: column;
-    width: min(340px, calc(100vw - 24px));
-    max-height: min(56dvh, 500px);
+    width: min(320px, calc(100vw - 24px));
+    max-height: min(46dvh, 420px);
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(212, 163, 115, 0.78);
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.96);
-    color: #0f172a;
+    background: rgba(18, 55, 46, 0.97);
+    color: #f8fafc;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
@@ -3644,22 +3644,23 @@ select.ui-select, input.ui-input {
 
 .madn-chat-header h2 {
     margin: 0;
+    color: #fef3c7;
     font-size: 1rem;
 }
 
 .madn-chat-header p {
     margin: 3px 0 0;
-    color: #64748b;
+    color: #bbf7d0;
     font-size: 0.75rem;
 }
 
 .madn-chat-close {
     width: 34px;
     height: 34px;
-    border: 0;
+    border: 1px solid rgba(246, 216, 160, 0.35);
     border-radius: 50%;
-    background: #e2e8f0;
-    color: #334155;
+    background: rgba(212, 163, 115, 0.2);
+    color: #fef3c7;
     font-size: 1rem;
 }
 
@@ -3668,7 +3669,7 @@ select.ui-select, input.ui-input {
     flex: 1 1 auto;
     flex-direction: column;
     gap: 8px;
-    min-height: 90px;
+    min-height: 50px;
     margin: 0;
     padding: 8px 12px;
     overflow-y: auto;
@@ -3680,14 +3681,22 @@ select.ui-select, input.ui-input {
     align-self: flex-start;
     padding: 7px 10px;
     border-radius: 12px 12px 12px 3px;
-    background: #e2e8f0;
+    background: #fef3c7;
     overflow-wrap: anywhere;
 }
 
 .madn-chat-message.is-mine {
     align-self: flex-end;
     border-radius: 12px 12px 3px 12px;
-    background: #dbeafe;
+    background: #bbf7d0;
+}
+
+.madn-chat-message.is-mine .madn-chat-meta {
+    color: #166534;
+}
+
+.madn-chat-message.is-mine .madn-chat-meta time {
+    color: #15803d;
 }
 
 .madn-chat-meta {
@@ -3714,17 +3723,32 @@ select.ui-select, input.ui-input {
     display: flex;
     gap: 8px;
     padding: 10px 12px 12px;
-    border-top: 1px solid #e2e8f0;
+    border-top: 1px solid rgba(246, 216, 160, 0.22);
 }
 
 .madn-chat-form input {
     min-width: 0;
     flex: 1 1 auto;
     padding: 9px 10px;
-    border: 1px solid #cbd5e1;
+    border: 1px solid #d4a373;
     border-radius: 10px;
+    background: #fffdf5;
     color: #0f172a;
     font: inherit;
+}
+
+.madn-chat-form input::placeholder {
+    color: #64748b;
+}
+
+.madn-chat-form input:focus-visible {
+    outline: 2px solid #f59e0b;
+    outline-offset: 1px;
+}
+
+.madn-chat-form input,
+.madn-chat-form button {
+    min-height: 40px;
 }
 
 .madn-chat-form button {
@@ -3732,11 +3756,81 @@ select.ui-select, input.ui-input {
     padding: 8px 12px;
     border: 0;
     border-radius: 10px;
-    background: #2563eb;
+    background: #c2410c;
     color: #fff;
     font: 700 0.85rem system-ui, sans-serif;
 }
 
 .madn-chat-form button:disabled {
     opacity: 0.5;
+}
+
+.madn-chat-form button:hover:not(:disabled) {
+    background: #9a3412;
+}
+
+@media (min-width: 800px) and (orientation: landscape) {
+    #game-view.madn-game.madn-chat-open .board-wrapper {
+        right: 360px;
+        width: auto;
+    }
+
+    #game-view.madn-game.madn-chat-open .wood-frame {
+        width: min(calc(100vw - 360px), calc(100dvh - var(--board-controls-space, 56px)));
+        height: min(calc(100vw - 360px), calc(100dvh - var(--board-controls-space, 56px)));
+    }
+
+    .madn-online-chat {
+        top: 50%;
+        right: max(16px, env(safe-area-inset-right));
+        transform: translateY(-50%);
+        max-height: min(70dvh, 620px);
+    }
+}
+
+@media (max-width: 800px), (min-width: 801px) and (max-width: 1000px) and (orientation: portrait) {
+    .madn-online-chat {
+        top: auto;
+        left: max(8px, env(safe-area-inset-left));
+        right: max(8px, env(safe-area-inset-right));
+        bottom: max(82px, calc(env(safe-area-inset-bottom) + 70px));
+        width: auto;
+        max-height: min(28dvh, 175px);
+    }
+
+    .madn-chat-header {
+        padding: 8px 10px 5px;
+    }
+
+    .madn-chat-close {
+        width: 30px;
+        height: 30px;
+    }
+
+    .madn-chat-messages {
+        gap: 6px;
+        padding: 6px 9px;
+    }
+
+    .madn-chat-form {
+        gap: 6px;
+        padding: 8px 9px 9px;
+    }
+
+    .madn-chat-form input,
+    .madn-chat-form button {
+        min-height: 38px;
+    }
+}
+
+@media (min-width: 701px) and (max-width: 1000px) and (orientation: portrait) {
+    #game-view.madn-game.madn-chat-open .board-wrapper {
+        height: auto;
+        bottom: max(245px, calc(env(safe-area-inset-bottom) + 230px));
+    }
+
+    #game-view.madn-game.madn-chat-open .wood-frame {
+        width: min(100vw, calc(100dvh - 320px));
+        height: min(100vw, calc(100dvh - 320px));
+    }
 }

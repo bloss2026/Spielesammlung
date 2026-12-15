@@ -1233,6 +1233,7 @@ function syncMadnOnlineChatVisibility() {
     if (!isMadnOnline) {
         document.getElementById('madn-online-chat').classList.add('hidden');
         document.getElementById('madn-chat-toggle').setAttribute('aria-expanded', 'false');
+        document.getElementById('game-view').classList.remove('madn-chat-open');
     }
 }
 
@@ -1243,6 +1244,8 @@ function toggleMadnOnlineChat(open, focusInput = true) {
     panel.classList.toggle('hidden', !shouldOpen);
     document.getElementById('madn-chat-toggle').classList.toggle('hidden', shouldOpen);
     document.getElementById('madn-chat-toggle').setAttribute('aria-expanded', String(shouldOpen));
+    document.getElementById('game-view').classList.toggle('madn-chat-open', shouldOpen);
+    if (hub.view === 'GAME' && hub.gameType === 'madn') updateBoardDimensions();
     if (shouldOpen && focusInput && !wasOpen) document.getElementById('madn-chat-input').focus();
 }
 
@@ -1273,7 +1276,11 @@ function appendMadnChatMessage(payload, openForIncoming = false) {
     item.append(meta, content);
     list.appendChild(item);
     while (list.children.length > 100) list.firstElementChild.remove();
-    list.scrollTop = list.scrollHeight;
+    const scrollToLatest = () => {
+        list.scrollTop = list.scrollHeight;
+    };
+    scrollToLatest();
+    requestAnimationFrame(scrollToLatest);
     if (openForIncoming && payload.seat !== online.mySeat) toggleMadnOnlineChat(true, false);
 }
 
