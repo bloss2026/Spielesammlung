@@ -10,6 +10,7 @@
     <link rel="icon" href="./icon.svg" type="image/svg+xml">
     <title>Spielesammlung – Brett-, Karten- & Wortspiele</title>
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./blackjack.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
     <script src="./three.min.js" defer></script>
     <script src="./madn3d.js" defer></script>
@@ -67,7 +68,7 @@
                     <h2 id="home-hero-title">Der nächste Spieleabend beginnt hier.</h2>
                     <p class="home-hero-desc">Brettspiel-Klassiker, Kartenspiele und schnelle Runden – such dir deinen Favoriten aus.</p>
                     <div class="home-hero-actions">
-                        <span class="home-hero-note">7 Spiele <span aria-hidden="true">·</span> Lokal, KI & Online</span>
+                        <span class="home-hero-note">11 Spiele <span aria-hidden="true">·</span> Lokal, KI & Online</span>
                     </div>
                 </div>
                 <div class="home-hero-art" aria-hidden="true">
@@ -90,7 +91,7 @@
                     <p class="game-list-eyebrow">DAS SPIELREGAL</p>
                     <h2>Wähle dein Spiel</h2>
                 </div>
-                <span id="collection-count" class="collection-count" aria-live="polite">7 Spiele</span>
+                <span id="collection-count" class="collection-count" aria-live="polite">11 Spiele</span>
             </div>
 
             <div class="home-controls">
@@ -223,6 +224,24 @@
                         </p>
                     </div>
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'uno')"><span aria-hidden="true">☆</span></button>
+                </article>
+
+                <article class="game-card" data-game-id="blackjack" data-game-category="cards">
+                    <button class="game-card-select" type="button" aria-label="Blackjack auswählen" onclick="openGameSetup('blackjack', 'local')"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">♠</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Blackjack</h2>
+                                <div class="game-card-meta">1–3 Spieler • Gegen den Dealer</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Ziehe Karten, erreiche 21 und schlage den Dealer – mit virtuellen Chips.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'blackjack')"><span aria-hidden="true">☆</span></button>
                 </article>
 
                 <!-- 7. Stadt-Land-Fluss -->

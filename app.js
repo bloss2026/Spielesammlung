@@ -290,6 +290,7 @@
             romme: 'Rommé',
             maumau: 'Mau-Mau',
             slf: 'Stadt-Land-Fluss',
+            blackjack: 'Blackjack',
             connect4: 'Vier gewinnt',
             kniffel: 'Kniffel',
             battleship: 'Schiffe versenken',
@@ -345,6 +346,17 @@
                 }))
             };
             maxPlayers = 6;
+        } else if (gameType === 'blackjack') {
+            game = {
+                started: blackjackOnline.started,
+                hostSeat: blackjackOnline.hostSeat,
+                players: blackjackOnline.playerIds.map(id => ({
+                    id,
+                    name: blackjackOnline.playerNames[id],
+                    seat: id
+                }))
+            };
+            maxPlayers = 3;
         } else if (gameType === 'connect4' || gameType === 'kniffel' || gameType === 'battleship'
             || gameType === 'memory' || gameType === 'wordchain') {
             const state = gameType === 'connect4' ? connect4
@@ -361,7 +373,7 @@
                 }))
             };
             maxPlayers = gameType === 'kniffel' ? 4 : 2;
-            if (gameType === 'memory' || gameType === 'wordchain') maxPlayers = 4;
+            if (gameType === 'memory' || gameType === 'wordchain')             maxPlayers = 3;
         }
 
         const showLobby = online.active && game && !game.started;
@@ -393,6 +405,7 @@
             romme: '🂡 Partie starten',
             maumau: '🎴 Partie starten',
             slf: '🌍 Spiel mit 6 Runden starten',
+            blackjack: '♠ Partie starten',
             connect4: '🔴 Partie starten',
             kniffel: '🎲 Partie starten',
             battleship: '🚢 Partie starten',
@@ -406,7 +419,8 @@
         start.classList.toggle('hidden', !isHost);
         start.disabled = playerCount < 2 || playerCount > maxPlayers
             || onlineStartPending || madnColorPending
-            || (gameType === 'slf' && slf.startPending);
+            || (gameType === 'slf' && slf.startPending)
+            || (gameType === 'blackjack' && onlineStartPending);
         hint.textContent = isHost
             ? (playerCount < 2
                 ? `Warte auf mindestens einen Mitspieler.${themeHint}`
@@ -1200,6 +1214,7 @@ let sbClient = null;
 let onlineSyncTimer = null;
 let lastOnlineVersion = 0;
 let onlineStateRevision = 0;
+let onlinePushQueue = Promise.resolve();
 let onlineStartPending = false;
 let onlineRoomLookupVersion = 0;
 let onlineBackGuardArmed = false;
@@ -1424,6 +1439,27 @@ function showOnlineError(message) {
 }
 
 function buildStatePayload() {
+    if (hub.gameType === 'blackjack') {
+        return {
+            gameType: 'blackjack',
+            playerIds: blackjackOnline.playerIds,
+            playerNames: blackjackOnline.playerNames,
+            balancesByPlayer: blackjackOnline.balancesByPlayer,
+            wagersByPlayer: blackjackOnline.wagersByPlayer,
+            handsByPlayer: blackjackOnline.handsByPlayer,
+            statusesByPlayer: blackjackOnline.statusesByPlayer,
+            resultsByPlayer: blackjackOnline.resultsByPlayer,
+            dealerHand: blackjackOnline.dealerHand,
+            deck: blackjackOnline.deck,
+            roundOrder: blackjackOnline.roundOrder,
+            currentSeat: blackjackOnline.currentSeat,
+            hostSeat: blackjackOnline.hostSeat,
+            started: blackjackOnline.started,
+            phase: blackjackOnline.phase,
+            round: blackjackOnline.round,
+            message: blackjackOnline.message
+        };
+    }
     if (hub.gameType === 'connect4') {
         return {
             gameType: 'connect4',
@@ -1611,7 +1647,9 @@ function applyRemotePayload(payload) {
     hub.gameType = payload.gameType;
     enterGameView();
 
-    if (payload.gameType === 'connect4') {
+    if (payload.gameType === 'blackjack') {
+        applyBlackjackRemote(payload);
+    } else if (payload.gameType === 'connect4') {
         applyConnect4Remote(payload);
     } else if (payload.gameType === 'kniffel') {
         applyKniffelRemote(payload);
@@ -1640,7 +1678,7 @@ function applyRemotePayload(payload) {
         else if (payload.gameType === 'muehle') renderMuehleBoard();
         else renderDameBoard();
     }
-    if (['connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(payload.gameType)) {
+    if (['connect4', 'kniffel', 'battleship', 'memory', 'wordchain', 'blackjack'].includes(payload.gameType)) {
         refreshAllUI();
         renderActiveBoard();
         if (payload.gameType === 'kniffel' && kniffel.winner !== null) {
@@ -1895,23 +1933,36 @@ async function pushOnlineState() {
     if (!online.active || !sbClient || !online.roomCode || !hub.gameType) return;
     if (hub.gameType === 'battleship') return;
     onlineStateRevision++;
-    try {
-        const { data, error } = await sbClient.rpc('update_madn_game', {
-            p_room_code: online.roomCode,
-            p_state: buildStatePayload()
-        });
-        if (error) {
-            showOnlineError(error.message);
-            return;
+    const roomCode = online.roomCode;
+    const payload = buildStatePayload();
+    const push = onlinePushQueue.catch(() => {}).then(async () => {
+        if (!online.active || online.roomCode !== roomCode) return;
+        try {
+            const { data, error } = hub.gameType === 'blackjack'
+                ? await sbClient.rpc('update_blackjack_game', {
+                    p_room_code: roomCode,
+                    p_actor_seat: online.mySeat,
+                    p_state: payload
+                })
+                : await sbClient.rpc('update_madn_game', {
+                    p_room_code: roomCode,
+                    p_state: payload
+                });
+            if (error) {
+                showOnlineError(error.message);
+                return;
+            }
+            if (!data) {
+                showOnlineError('Der Raum wurde nicht gefunden.');
+                return;
+            }
+            lastOnlineVersion = Math.max(lastOnlineVersion, data.version);
+        } catch (error) {
+            showOnlineError(error.message || String(error));
         }
-        if (!data) {
-            showOnlineError('Der Raum wurde nicht gefunden.');
-            return;
-        }
-        lastOnlineVersion = Math.max(lastOnlineVersion, data.version);
-    } catch (error) {
-        showOnlineError(error.message || String(error));
-    }
+    });
+    onlinePushQueue = push;
+    return push;
 }
 
 async function syncOnlineStateNow() {
@@ -1975,6 +2026,11 @@ async function createOnlineRoom() {
                 p_name: playerName,
                 p_board: battleship.boardByPlayer[mySeat]
             })
+            : gType === 'blackjack'
+                ? await sbClient.rpc('create_blackjack_room', {
+                    p_room_code: roomCode,
+                    p_state: buildStatePayload()
+                })
             : await sbClient.rpc('create_madn_game', {
                 p_room_code: roomCode,
                 p_state: buildStatePayload()
@@ -2021,6 +2077,7 @@ async function createOnlineRoom() {
     else if (gType === 'battleship') renderBattleshipPanel();
     else if (gType === 'memory') renderMemoryPanel();
     else if (gType === 'wordchain') renderWordchainPanel();
+    else if (gType === 'blackjack') renderBlackjackPanel();
 }
 
 async function joinOnlineRoom() {
@@ -2055,6 +2112,11 @@ async function joinOnlineRoom() {
             p_name: playerName,
             p_board: createBattleshipBoard()
         })
+        : gameType === 'blackjack'
+            ? await sbClient.rpc('join_blackjack_room', {
+                p_room_code: roomCode,
+                p_name: playerName
+            })
         : await sbClient.rpc('join_online_game', {
             p_room_code: roomCode,
             p_name: playerName
@@ -2250,6 +2312,16 @@ const GAME_INFO = {
             '<p><strong>Zug:</strong> Nenne ein deutsches Wort, das mit dem letzten Buchstaben des vorherigen Wortes beginnt. Das erste Wort ist frei wählbar.</p>',
             '<p><strong>Wörterbuch:</strong> Jedes Wort wird im deutschen Wiktionary geprüft. Bereits verwendete Wörter sind nicht erlaubt.</p>',
             '<p><strong>Spielende:</strong> Ein passendes Wort bringt einen Punkt. Drei Pässe in Folge beenden das Spiel; die meisten gültigen Wörter gewinnen. Bei Gleichstand gibt es mehrere Gewinner. Für die Wörterbuchprüfung ist eine Internetverbindung erforderlich.</p>'
+        ]
+    },
+    blackjack: {
+        title: 'Blackjack',
+        icon: '♠',
+        rules: [
+            '<p><strong>Ziel:</strong> Erreiche mit deinen Karten einen Wert näher an 21 als der Dealer, ohne 21 zu überschreiten.</p>',
+            '<p><strong>Kartenwerte:</strong> Zahlenkarten zählen ihren Wert, Bildkarten 10 und Asse 1 oder 11 (je nachdem, was besser passt).</p>',
+            '<p><strong>Aktionen:</strong> Karte zieht eine Karte, Stehen beendet deinen Zug. Mit genau zwei Startkarten kannst du deinen Einsatz verdoppeln und erhältst genau eine weitere Karte. In Online-Partien spielen 2 bis 3 Personen nacheinander mit einer eigenen Hand gegen denselben Dealer.</p>',
+            '<p><strong>Auszahlung:</strong> Ein normaler Gewinn zahlt 1:1, ein Blackjack 3:2, ein Gleichstand gibt den Einsatz zurück. Gespielt wird ausschließlich mit virtuellen Chips.</p>'
         ]
     }
 };
@@ -2498,6 +2570,38 @@ const uno = {
     handRevealed: false
 };
 
+const blackjack = {
+    playerName: 'Du',
+    balance: 2500,
+    wager: 100,
+    deck: [],
+    playerHand: [],
+    dealerHand: [],
+    phase: 'betting',
+    message: 'Wähle deinen Einsatz und teile die Karten aus.',
+    result: ''
+};
+
+const blackjackOnline = {
+    playerIds: [],
+    playerNames: {},
+    balancesByPlayer: {},
+    wagersByPlayer: {},
+    handsByPlayer: {},
+    statusesByPlayer: {},
+    resultsByPlayer: {},
+    dealerHand: [],
+    deck: [],
+    roundOrder: [],
+    currentSeat: null,
+    hostSeat: null,
+    started: false,
+    phase: 'lobby',
+    round: 0,
+    message: 'Warte auf Mitspieler.',
+    roundStartPending: false
+};
+
 const romme = {
     playerIds: [1, 2],
     playerNames: { 1: 'Spieler 1', 2: 'Spieler 2' },
@@ -2664,7 +2768,7 @@ function enterGameView() {
     const isMadn = hub.gameType === 'madn';
     const is3dGame = ['madn', 'muehle', 'dame'].includes(hub.gameType);
     const isClassic3dGame = ['muehle', 'dame'].includes(hub.gameType);
-    const isExtraGame = ['connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(hub.gameType);
+    const isExtraGame = ['connect4', 'kniffel', 'battleship', 'memory', 'wordchain', 'blackjack'].includes(hub.gameType);
     const gameView = document.getElementById('game-view');
     recordRecentlyPlayed(hub.gameType);
     document.getElementById('home-view').classList.add('hidden');
@@ -2673,6 +2777,7 @@ function enterGameView() {
     gameView.classList.toggle('card-game', ['romme', 'maumau'].includes(hub.gameType));
     gameView.classList.toggle('slf-game', hub.gameType === 'slf');
     gameView.classList.toggle('extra-game', isExtraGame);
+    gameView.classList.toggle('blackjack-game', hub.gameType === 'blackjack');
     gameView.classList.toggle('madn-game', isMadn);
     gameView.classList.toggle('pacman-game', hub.gameType === 'pacman');
     gameView.classList.toggle('madn-3d', is3dGame);
@@ -2983,7 +3088,7 @@ function openGameSetup(gameType, tab = 'local') {
     hub.setupGameType = gameType;
     const info = GAME_INFO[gameType];
     const onlineOnly = gameType === 'slf';
-    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(gameType);
+    const onlineSupported = ['madn', 'muehle', 'dame', 'uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship', 'memory', 'wordchain', 'blackjack'].includes(gameType);
     document.getElementById('tab-btn-local').classList.toggle('hidden', onlineOnly);
     document.getElementById('tab-btn-online').classList.toggle('hidden', !onlineSupported);
     if (onlineOnly) tab = 'online';
@@ -2992,6 +3097,8 @@ function openGameSetup(gameType, tab = 'local') {
     document.getElementById('setup-game-title').textContent = `${info.icon} ${info.title}`;
     document.querySelector('.modal-header-center .modal-sub').textContent = onlineOnly
         ? 'Stadt-Land-Fluss wird online mit 2 bis 6 Spielern und 6 Runden gespielt. Erstelle einen Raum oder tritt bei.'
+        : gameType === 'blackjack'
+            ? 'Spiele lokal oder online mit bis zu 3 Personen gegen denselben Dealer. Es werden nur virtuelle Chips verwendet.'
         : gameType === 'memory'
             ? 'Spiele Memory lokal mit 2 bis 4 Personen an einem Gerät oder online per Raum-Code.'
             : gameType === 'wordchain'
@@ -3091,6 +3198,13 @@ function openGameSetup(gameType, tab = 'local') {
             </label>
             <div id="shared-game-player-names" class="slot-stack"></div>`;
         renderSharedGameSetupSlots();
+    } else if (gameType === 'blackjack') {
+        slotsEl.innerHTML = `
+            <label class="online-field">
+                <span>Dein Name</span>
+                <input id="blackjack-player-name" type="text" maxlength="20" value="Du" class="ui-input" autocomplete="nickname">
+            </label>
+            <p class="online-setup-note">Startguthaben: 2.500 virtuelle Chips · Mindesteinsatz: 25 Chips.</p>`;
     } else if (gameType === 'tic') {
         const labels = ['Spieler 1', 'Spieler 2'];
         slotsEl.innerHTML = `
@@ -3238,9 +3352,9 @@ async function refreshOnlineRoomAvailability() {
     }
 
     try {
-        const { data, error } = await sbClient.rpc('find_open_online_room', {
-            p_game_type: gameType
-        });
+        const { data, error } = gameType === 'blackjack'
+            ? await sbClient.rpc('find_open_blackjack_room')
+            : await sbClient.rpc('find_open_online_room', { p_game_type: gameType });
         if (requestVersion !== onlineRoomLookupVersion || gameType !== hub.setupGameType) return;
         if (error) {
             showCreateOptions();
@@ -3320,7 +3434,7 @@ let metrics = { size: 500, pad: 36, step: 42, cell: 42 };
 function updateBoardDimensions() {
     if (!boardWrapper || !boardSquare || hub.view !== 'GAME') return;
     const rect = boardWrapper.getBoundingClientRect();
-    if (['uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship', 'memory', 'wordchain'].includes(hub.gameType)) {
+    if (['uno', 'romme', 'maumau', 'slf', 'connect4', 'kniffel', 'battleship', 'memory', 'wordchain', 'blackjack'].includes(hub.gameType)) {
         boardSquare.style.width = `${Math.floor(rect.width)}px`;
         boardSquare.style.height = `${Math.floor(rect.height)}px`;
     } else {
@@ -3396,6 +3510,611 @@ function drawParticles() {
     });
 }
 
+function createBlackjackDeck() {
+    const suits = ['♠', '♥', '♦', '♣'];
+    const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+    return shuffleCards(suits.flatMap(suit => ranks.map(rank => ({ suit, rank }))));
+}
+
+function getBlackjackHandValue(hand) {
+    let total = 0;
+    let aces = 0;
+    hand.forEach(card => {
+        if (card.rank === 'A') {
+            total += 11;
+            aces++;
+        } else {
+            total += ['J', 'Q', 'K'].includes(card.rank) ? 10 : Number(card.rank);
+        }
+    });
+    while (total > 21 && aces > 0) {
+        total -= 10;
+        aces--;
+    }
+    return total;
+}
+
+function isBlackjackNatural(hand) {
+    return hand.length === 2 && getBlackjackHandValue(hand) === 21;
+}
+
+function startBlackjackRound() {
+    if (!['betting', 'settled'].includes(blackjack.phase)
+        || blackjack.wager < 25 || blackjack.wager > blackjack.balance) return;
+    blackjack.balance -= blackjack.wager;
+    blackjack.deck = createBlackjackDeck();
+    blackjack.playerHand = [blackjack.deck.pop(), blackjack.deck.pop()];
+    blackjack.dealerHand = [blackjack.deck.pop(), blackjack.deck.pop()];
+    blackjack.phase = 'playing';
+    blackjack.result = '';
+    blackjack.message = 'Deine Karten. Karte ziehen oder stehen bleiben.';
+
+    if (isBlackjackNatural(blackjack.playerHand) || isBlackjackNatural(blackjack.dealerHand)) {
+        settleBlackjackRound();
+        return;
+    }
+    renderBlackjackPanel();
+}
+
+function drawBlackjackCard(hand) {
+    if (!blackjack.deck.length) blackjack.deck = createBlackjackDeck();
+    hand.push(blackjack.deck.pop());
+}
+
+function blackjackHit() {
+    if (blackjack.phase !== 'playing') return;
+    drawBlackjackCard(blackjack.playerHand);
+    const total = getBlackjackHandValue(blackjack.playerHand);
+    if (total >= 21) {
+        if (total > 21) blackjack.message = 'Du hast dich überkauft.';
+        standBlackjack();
+        return;
+    }
+    blackjack.message = `Du hast ${total} Punkte. Noch eine Karte oder stehen bleiben?`;
+    renderBlackjackPanel();
+}
+
+function blackjackStand() {
+    if (blackjack.phase !== 'playing') return;
+    standBlackjack();
+}
+
+function standBlackjack() {
+    blackjack.phase = 'dealer';
+    if (getBlackjackHandValue(blackjack.playerHand) <= 21) {
+        while (getBlackjackHandValue(blackjack.dealerHand) < 17) {
+            drawBlackjackCard(blackjack.dealerHand);
+        }
+    }
+    settleBlackjackRound();
+}
+
+function blackjackDouble() {
+    if (blackjack.phase !== 'playing' || blackjack.playerHand.length !== 2
+        || blackjack.balance < blackjack.wager) return;
+    blackjack.balance -= blackjack.wager;
+    blackjack.wager *= 2;
+    drawBlackjackCard(blackjack.playerHand);
+    if (getBlackjackHandValue(blackjack.playerHand) > 21) {
+        blackjack.message = 'Du hast dich beim Verdoppeln überkauft.';
+        standBlackjack();
+        return;
+    }
+    standBlackjack();
+}
+
+function settleBlackjackRound() {
+    const playerValue = getBlackjackHandValue(blackjack.playerHand);
+    const dealerValue = getBlackjackHandValue(blackjack.dealerHand);
+    const playerNatural = isBlackjackNatural(blackjack.playerHand);
+    const dealerNatural = isBlackjackNatural(blackjack.dealerHand);
+    let payout = 0;
+
+    if (playerValue > 21) {
+        blackjack.result = 'loss';
+        blackjack.message = `Überkauft mit ${playerValue}. Der Dealer gewinnt.`;
+    } else if (playerNatural && !dealerNatural) {
+        payout = blackjack.wager * 2.5;
+        blackjack.result = 'blackjack';
+        blackjack.message = `Blackjack! Du gewinnst ${blackjack.wager * 1.5} Chips.`;
+    } else if (dealerValue > 21 || playerValue > dealerValue) {
+        payout = blackjack.wager * 2;
+        blackjack.result = 'win';
+        blackjack.message = dealerValue > 21
+            ? `Der Dealer überkauft sich. Du gewinnst ${blackjack.wager} Chips.`
+            : `Du gewinnst mit ${playerValue} gegen ${dealerValue}!`;
+    } else if (playerValue === dealerValue) {
+        payout = blackjack.wager;
+        blackjack.result = 'push';
+        blackjack.message = `Unentschieden mit ${playerValue}. Dein Einsatz kommt zurück.`;
+    } else {
+        blackjack.result = 'loss';
+        blackjack.message = `Der Dealer gewinnt mit ${dealerValue} gegen ${playerValue}.`;
+    }
+
+    blackjack.balance += payout;
+    blackjack.phase = 'settled';
+    logEvent(`♠ ${blackjack.message}`, blackjack.result === 'loss' ? '#f87171' : '#f5df9d');
+    renderBlackjackPanel();
+}
+
+function adjustBlackjackWager(amount) {
+    if (!['betting', 'settled'].includes(blackjack.phase)) return;
+    blackjack.wager = Math.max(25, Math.min(blackjack.balance, blackjack.wager + amount));
+    blackjack.wager = Math.floor(blackjack.wager / 25) * 25;
+    renderBlackjackPanel();
+}
+
+function blackjackCardMarkup(card, faceDown = false) {
+    if (faceDown) return '<div class="blackjack-card blackjack-card-back" aria-label="Verdeckte Karte"></div>';
+    const isRed = card.suit === '♥' || card.suit === '♦';
+    return `<div class="blackjack-card${isRed ? ' is-red' : ''}" aria-label="${card.rank} ${card.suit}">
+        <span class="blackjack-card-corner">${card.rank}<small>${card.suit}</small></span>
+        <span class="blackjack-card-center">${card.suit}</span>
+        <span class="blackjack-card-corner is-bottom">${card.rank}<small>${card.suit}</small></span>
+    </div>`;
+}
+
+function renderBlackjackPanel() {
+    if (online.active && hub.gameType === 'blackjack') {
+        renderOnlineBlackjackPanel();
+        refreshAllUI();
+        return;
+    }
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    const playerValue = getBlackjackHandValue(blackjack.playerHand);
+    const showDealerHand = blackjack.phase !== 'playing';
+    const dealerVisibleHand = showDealerHand ? blackjack.dealerHand : blackjack.dealerHand.slice(0, 1);
+    const dealerCards = dealerVisibleHand.map(card => blackjackCardMarkup(card)).join('')
+        + (!showDealerHand && blackjack.dealerHand.length > 1 ? blackjackCardMarkup(null, true) : '');
+    const playerCards = blackjack.playerHand.map(card => blackjackCardMarkup(card)).join('');
+    const isBetting = blackjack.phase === 'betting';
+    const canSetWager = isBetting || blackjack.phase === 'settled';
+    const isPlaying = blackjack.phase === 'playing';
+    const canStartRound = blackjack.balance >= 25 && blackjack.wager <= blackjack.balance;
+    const canDouble = isPlaying && blackjack.playerHand.length === 2 && blackjack.balance >= blackjack.wager;
+    const dealLabel = blackjack.phase === 'settled' ? 'NEUE RUNDE' : 'AUSTEILEN';
+    const statusMessage = canStartRound
+        ? blackjack.message
+        : blackjack.balance < 25
+            ? 'Dein Guthaben ist aufgebraucht. Starte mit „Neu“ eine neue Partie.'
+            : 'Dein Guthaben reicht für diesen Einsatz nicht. Verringere den Einsatz.';
+
+    panel.innerHTML = `<section class="blackjack-panel" aria-label="Blackjack">
+        <header class="blackjack-heading">
+            <div class="blackjack-brand-mark" aria-hidden="true">♠</div>
+            <div><h2>BLACKJACK</h2><p>THE ART OF TWENTY ONE</p></div>
+            <div class="blackjack-balance">◈ ${blackjack.balance.toLocaleString('de-DE')} Chips</div>
+        </header>
+        <div class="blackjack-table">
+            <div class="blackjack-table-rim">
+                <div class="blackjack-felt">
+                    <div class="blackjack-table-title">ROYAL BLACKJACK</div>
+                    <div class="blackjack-table-subtitle">VIRTUELLER CASINO-TISCH</div>
+                    <div class="blackjack-dealer">
+                        <div class="blackjack-avatar" aria-hidden="true">🎩</div>
+                        <strong>DEALER</strong><small>CASINO BANK</small>
+                    </div>
+                    <div class="blackjack-dealer-cards">${dealerCards || '<span class="blackjack-card-placeholder">Dein Dealer wartet</span>'}</div>
+                    <div class="blackjack-score-panel">
+                        <small>DEALER PUNKTE</small>
+                        <strong>${blackjack.dealerHand.length && showDealerHand ? getBlackjackHandValue(blackjack.dealerHand) : '?'}</strong>
+                    </div>
+                    <div class="blackjack-chip-stack" aria-hidden="true"><span>25</span><span>50</span><span>100</span></div>
+                    <div class="blackjack-player-area">
+                        <div class="blackjack-player-info">
+                            <div class="blackjack-avatar" aria-hidden="true">👤</div>
+                            <div><strong>${escapeHtml(blackjack.playerName)}</strong><small>PLAYER ONE</small></div>
+                            <span class="blackjack-player-total">${blackjack.playerHand.length ? playerValue : '–'}</span>
+                        </div>
+                    </div>
+                    <div class="blackjack-player-cards">${playerCards || '<span class="blackjack-card-placeholder">Bereit für deine Runde</span>'}</div>
+                </div>
+            </div>
+        </div>
+        <p class="blackjack-status" role="status" aria-live="polite">${escapeHtml(statusMessage)}</p>
+        <section class="blackjack-controls" aria-label="Blackjack-Steuerung">
+            <div class="blackjack-wager-control">
+                <span>EINSATZ</span>
+                <div class="blackjack-wager-row">
+                    <button type="button" aria-label="Einsatz um 25 Chips verringern" onclick="adjustBlackjackWager(-25)" ${!canSetWager || blackjack.wager <= 25 ? 'disabled' : ''}>−</button>
+                    <strong>${blackjack.wager.toLocaleString('de-DE')} Chips</strong>
+                    <button type="button" aria-label="Einsatz um 25 Chips erhöhen" onclick="adjustBlackjackWager(25)" ${!canSetWager || blackjack.wager >= blackjack.balance ? 'disabled' : ''}>+</button>
+                </div>
+            </div>
+            <div class="blackjack-actions">
+                ${isBetting || blackjack.phase === 'settled'
+                    ? `<button type="button" class="blackjack-action primary" onclick="startBlackjackRound()" ${canStartRound ? '' : 'disabled'}>${dealLabel}</button>`
+                    : `<button type="button" class="blackjack-action primary" onclick="blackjackHit()">KARTE</button>
+                       <button type="button" class="blackjack-action" onclick="blackjackStand()">STEHEN</button>
+                       <button type="button" class="blackjack-action secondary" onclick="blackjackDouble()" ${canDouble ? '' : 'disabled'}>VERDOPPELN</button>`}
+            </div>
+            <div class="blackjack-deck-info"><span aria-hidden="true">🂠</span><small>${blackjack.deck.length} KARTEN<br>IM STAPEL</small></div>
+        </section>
+        <footer class="blackjack-footer"><span>♠ BLACKJACK</span><span>♥ PREMIUM TISCH</span><span>♦ 21 IST DAS ZIEL</span></footer>
+    </section>`;
+    refreshAllUI();
+}
+
+function isValidBlackjackCard(card) {
+    return card && typeof card === 'object'
+        && ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'].includes(card.rank)
+        && ['♠', '♥', '♦', '♣'].includes(card.suit);
+}
+
+function applyBlackjackRemote(payload) {
+    const playerIds = payload.playerIds;
+    const playerNames = payload.playerNames;
+    const balances = payload.balancesByPlayer;
+    const wagers = payload.wagersByPlayer;
+    const hands = payload.handsByPlayer;
+    const statuses = payload.statusesByPlayer;
+    const results = payload.resultsByPlayer;
+    const validSeats = getValidOnlineSeats(playerIds)
+        && playerIds.length <= 3
+        && playerIds.every(id => id <= 3);
+    const validPlayers = validSeats
+        && playerIds.every(id => typeof playerNames?.[id] === 'string'
+            && playerNames[id].length <= 20
+            && Number.isFinite(balances?.[id]) && balances[id] >= 0
+            && Number.isInteger(wagers?.[id]) && wagers[id] >= 25 && wagers[id] % 25 === 0
+            && Array.isArray(hands?.[id]) && hands[id].every(isValidBlackjackCard)
+            && ['waiting', 'playing', 'stood', 'bust', 'natural', 'settled'].includes(statuses?.[id]));
+    const validPhase = ['betting', 'playing', 'dealer', 'settled'].includes(payload.phase);
+    const validState = payload.gameType === 'blackjack'
+        && validPlayers
+        && results && typeof results === 'object' && !Array.isArray(results)
+        && Object.entries(results).every(([seat, result]) =>
+            playerIds.includes(Number(seat)) && ['blackjack', 'win', 'loss', 'push'].includes(result))
+        && payload.playerIds.includes(payload.hostSeat)
+        && typeof payload.started === 'boolean'
+        && validPhase
+        && Array.isArray(payload.dealerHand) && payload.dealerHand.every(isValidBlackjackCard)
+        && Array.isArray(payload.deck) && payload.deck.every(isValidBlackjackCard)
+        && Array.isArray(payload.roundOrder)
+        && new Set(payload.roundOrder).size === payload.roundOrder.length
+        && payload.roundOrder.every(id => playerIds.includes(id))
+        && (payload.currentSeat === null || playerIds.includes(payload.currentSeat))
+        && (payload.phase !== 'playing'
+            || (payload.roundOrder.includes(payload.currentSeat)
+                && statuses?.[payload.currentSeat] === 'playing'))
+        && Number.isInteger(payload.round) && payload.round >= 0
+        && typeof payload.message === 'string';
+    if (!validState) {
+        showOnlineError('Der Blackjack-Raum enthält einen ungültigen Spielzustand.');
+        return;
+    }
+
+    blackjackOnline.playerIds = playerIds;
+    blackjackOnline.playerNames = Object.fromEntries(playerIds.map(id => [
+        id,
+        normalizeUnoPlayerName(playerNames[id], id)
+    ]));
+    blackjackOnline.balancesByPlayer = Object.fromEntries(playerIds.map(id => [id, balances[id]]));
+    blackjackOnline.wagersByPlayer = Object.fromEntries(playerIds.map(id => [id, wagers[id]]));
+    blackjackOnline.handsByPlayer = Object.fromEntries(playerIds.map(id => [id, hands[id]]));
+    blackjackOnline.statusesByPlayer = Object.fromEntries(playerIds.map(id => [id, statuses[id]]));
+    blackjackOnline.resultsByPlayer = results;
+    blackjackOnline.dealerHand = payload.dealerHand;
+    blackjackOnline.deck = payload.deck;
+    blackjackOnline.roundOrder = payload.roundOrder;
+    blackjackOnline.currentSeat = payload.currentSeat;
+    blackjackOnline.hostSeat = payload.hostSeat;
+    blackjackOnline.started = payload.started;
+    blackjackOnline.phase = payload.phase;
+    blackjackOnline.round = payload.round;
+    blackjackOnline.message = payload.message;
+}
+
+function getBlackjackOnlineName(seat) {
+    return normalizeUnoPlayerName(blackjackOnline.playerNames[seat], seat);
+}
+
+function adjustOnlineBlackjackWager(amount) {
+    const seat = online.mySeat;
+    const balance = blackjackOnline.balancesByPlayer[seat] || 0;
+    if (!['betting', 'settled'].includes(blackjackOnline.phase)
+        || !blackjackOnline.playerIds.includes(seat)) return;
+    const maxWager = Math.floor(balance / 25) * 25;
+    if (maxWager < 25) {
+        blackjackOnline.message = 'Du hast nicht genug Chips für den Mindesteinsatz.';
+        renderBlackjackPanel();
+        return;
+    }
+    blackjackOnline.wagersByPlayer[seat] = Math.max(
+        25,
+        Math.min(maxWager, blackjackOnline.wagersByPlayer[seat] + amount)
+    );
+    blackjackOnline.message = `${getBlackjackOnlineName(seat)} hat den Einsatz angepasst.`;
+    renderBlackjackPanel();
+    pushOnlineState();
+}
+
+async function startOnlineBlackjackRound() {
+    if (!online.active || hub.gameType !== 'blackjack' || !blackjackOnline.started
+        || blackjackOnline.roundStartPending
+        || online.mySeat !== blackjackOnline.hostSeat
+        || !['betting', 'settled'].includes(blackjackOnline.phase)) return;
+
+    blackjackOnline.roundStartPending = true;
+    renderBlackjackPanel();
+    try {
+        await onlinePushQueue.catch(() => {});
+        await syncOnlineStateNow();
+        if (!online.active || hub.gameType !== 'blackjack' || !blackjackOnline.started
+            || online.mySeat !== blackjackOnline.hostSeat
+            || !['betting', 'settled'].includes(blackjackOnline.phase)) return;
+
+        const seats = blackjackOnline.playerIds.filter(seat => {
+            const balance = blackjackOnline.balancesByPlayer[seat] || 0;
+            const wager = blackjackOnline.wagersByPlayer[seat] || 0;
+            return balance >= 25 && wager >= 25 && wager <= balance;
+        });
+        if (!seats.length) {
+            blackjackOnline.message = 'Kein Spieler hat genug Guthaben für einen gültigen Einsatz.';
+            return;
+        }
+
+        blackjackOnline.deck = createBlackjackDeck();
+        blackjackOnline.dealerHand = [];
+        blackjackOnline.roundOrder = seats;
+        blackjackOnline.handsByPlayer = Object.fromEntries(blackjackOnline.playerIds.map(seat => [seat, []]));
+        blackjackOnline.statusesByPlayer = Object.fromEntries(blackjackOnline.playerIds.map(seat => [seat, 'waiting']));
+        blackjackOnline.resultsByPlayer = {};
+        for (const seat of seats) {
+            blackjackOnline.balancesByPlayer[seat] -= blackjackOnline.wagersByPlayer[seat];
+            blackjackOnline.handsByPlayer[seat] = [
+                blackjackOnline.deck.pop(),
+                blackjackOnline.deck.pop()
+            ];
+        }
+        blackjackOnline.dealerHand = [blackjackOnline.deck.pop(), blackjackOnline.deck.pop()];
+        seats.forEach(seat => {
+            blackjackOnline.statusesByPlayer[seat] = isBlackjackNatural(blackjackOnline.handsByPlayer[seat])
+                ? 'natural'
+                : 'playing';
+        });
+        blackjackOnline.round++;
+        blackjackOnline.currentSeat = null;
+
+        if (isBlackjackNatural(blackjackOnline.dealerHand)) {
+            settleOnlineBlackjackRound();
+        } else {
+            advanceOnlineBlackjackTurn();
+        }
+        pushOnlineState();
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    } finally {
+        blackjackOnline.roundStartPending = false;
+        if (online.active && hub.gameType === 'blackjack') renderBlackjackPanel();
+    }
+}
+
+function canPlayOnlineBlackjackTurn() {
+    return online.active && hub.gameType === 'blackjack'
+        && blackjackOnline.phase === 'playing'
+        && blackjackOnline.currentSeat === online.mySeat
+        && blackjackOnline.statusesByPlayer[online.mySeat] === 'playing';
+}
+
+function drawOnlineBlackjackCard(hand) {
+    if (!blackjackOnline.deck.length) blackjackOnline.deck = createBlackjackDeck();
+    hand.push(blackjackOnline.deck.pop());
+}
+
+function onlineBlackjackHit() {
+    if (!canPlayOnlineBlackjackTurn()) return;
+    const seat = online.mySeat;
+    const hand = blackjackOnline.handsByPlayer[seat];
+    drawOnlineBlackjackCard(hand);
+    const total = getBlackjackHandValue(hand);
+    if (total > 21) {
+        blackjackOnline.statusesByPlayer[seat] = 'bust';
+        blackjackOnline.message = `${getBlackjackOnlineName(seat)} hat sich überkauft.`;
+        advanceOnlineBlackjackTurn();
+    } else if (total === 21) {
+        blackjackOnline.statusesByPlayer[seat] = 'stood';
+        blackjackOnline.message = `${getBlackjackOnlineName(seat)} erreicht 21 Punkte.`;
+        advanceOnlineBlackjackTurn();
+    } else {
+        blackjackOnline.message = `${getBlackjackOnlineName(seat)} hat ${total} Punkte.`;
+    }
+    renderBlackjackPanel();
+    pushOnlineState();
+}
+
+function onlineBlackjackStand() {
+    if (!canPlayOnlineBlackjackTurn()) return;
+    const seat = online.mySeat;
+    blackjackOnline.statusesByPlayer[seat] = 'stood';
+    blackjackOnline.message = `${getBlackjackOnlineName(seat)} bleibt bei ${getBlackjackHandValue(blackjackOnline.handsByPlayer[seat])} Punkten stehen.`;
+    advanceOnlineBlackjackTurn();
+    renderBlackjackPanel();
+    pushOnlineState();
+}
+
+function onlineBlackjackDouble() {
+    if (!canPlayOnlineBlackjackTurn()) return;
+    const seat = online.mySeat;
+    const hand = blackjackOnline.handsByPlayer[seat];
+    const wager = blackjackOnline.wagersByPlayer[seat];
+    if (hand.length !== 2 || blackjackOnline.balancesByPlayer[seat] < wager) return;
+    blackjackOnline.balancesByPlayer[seat] -= wager;
+    blackjackOnline.wagersByPlayer[seat] *= 2;
+    drawOnlineBlackjackCard(hand);
+    const total = getBlackjackHandValue(hand);
+    blackjackOnline.statusesByPlayer[seat] = total > 21 ? 'bust' : 'stood';
+    blackjackOnline.message = total > 21
+        ? `${getBlackjackOnlineName(seat)} überkauft sich beim Verdoppeln.`
+        : `${getBlackjackOnlineName(seat)} verdoppelt und bleibt bei ${total} Punkten stehen.`;
+    advanceOnlineBlackjackTurn();
+    renderBlackjackPanel();
+    pushOnlineState();
+}
+
+function advanceOnlineBlackjackTurn() {
+    const previousIndex = blackjackOnline.roundOrder.indexOf(blackjackOnline.currentSeat);
+    const nextSeat = blackjackOnline.roundOrder.slice(previousIndex + 1)
+        .find(seat => blackjackOnline.statusesByPlayer[seat] === 'playing');
+    if (nextSeat !== undefined) {
+        blackjackOnline.currentSeat = nextSeat;
+        blackjackOnline.phase = 'playing';
+        blackjackOnline.message = `${getBlackjackOnlineName(nextSeat)} ist am Zug.`;
+        return;
+    }
+
+    blackjackOnline.currentSeat = null;
+    blackjackOnline.phase = 'dealer';
+    if (blackjackOnline.roundOrder.some(seat => blackjackOnline.statusesByPlayer[seat] === 'stood')) {
+        while (getBlackjackHandValue(blackjackOnline.dealerHand) < 17) {
+            drawOnlineBlackjackCard(blackjackOnline.dealerHand);
+        }
+    }
+    settleOnlineBlackjackRound();
+}
+
+function settleOnlineBlackjackRound() {
+    const dealerValue = getBlackjackHandValue(blackjackOnline.dealerHand);
+    const dealerNatural = isBlackjackNatural(blackjackOnline.dealerHand);
+    const outcomes = [];
+
+    blackjackOnline.roundOrder.forEach(seat => {
+        const hand = blackjackOnline.handsByPlayer[seat];
+        const playerValue = getBlackjackHandValue(hand);
+        const playerNatural = isBlackjackNatural(hand);
+        const wager = blackjackOnline.wagersByPlayer[seat];
+        let payout = 0;
+        let result;
+        if (blackjackOnline.statusesByPlayer[seat] === 'bust' || playerValue > 21) {
+            result = 'loss';
+        } else if (playerNatural && dealerNatural) {
+            result = 'push';
+            payout = wager;
+        } else if (playerNatural) {
+            result = 'blackjack';
+            payout = wager * 2.5;
+        } else if (dealerNatural) {
+            result = 'loss';
+        } else if (dealerValue > 21 || playerValue > dealerValue) {
+            result = 'win';
+            payout = wager * 2;
+        } else if (playerValue === dealerValue) {
+            result = 'push';
+            payout = wager;
+        } else {
+            result = 'loss';
+        }
+        blackjackOnline.balancesByPlayer[seat] += payout;
+        blackjackOnline.resultsByPlayer[seat] = result;
+        blackjackOnline.statusesByPlayer[seat] = 'settled';
+        outcomes.push(`${getBlackjackOnlineName(seat)}: ${result}`);
+        logEvent(`♠ ${getBlackjackOnlineName(seat)} – ${result} (${playerValue} Punkte).`, result === 'loss' ? '#f87171' : '#f5df9d');
+    });
+
+    blackjackOnline.phase = 'settled';
+    blackjackOnline.message = `Runde ${blackjackOnline.round} beendet. ${outcomes.join(' · ')}`;
+}
+
+function renderOnlineBlackjackPanel() {
+    const panel = document.getElementById('word-game-panel');
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    const seat = online.mySeat;
+    const canSetWager = ['betting', 'settled'].includes(blackjackOnline.phase);
+    const myWager = blackjackOnline.wagersByPlayer[seat] || 100;
+    const myBalance = blackjackOnline.balancesByPlayer[seat] || 0;
+    const isMyTurn = canPlayOnlineBlackjackTurn();
+    const showDealerHand = blackjackOnline.phase !== 'playing';
+    const dealerCards = (showDealerHand
+        ? blackjackOnline.dealerHand
+        : blackjackOnline.dealerHand.slice(0, 1))
+        .map(card => blackjackCardMarkup(card)).join('')
+        + (!showDealerHand && blackjackOnline.dealerHand.length > 1 ? blackjackCardMarkup(null, true) : '');
+    const opponentSeats = blackjackOnline.playerIds.filter(playerSeat => playerSeat !== seat);
+    const opponentPositions = new Map(opponentSeats.map((playerSeat, index) => [
+        playerSeat,
+        opponentSeats.length === 2 ? (index === 0 ? 'left' : 'right') : 'right'
+    ]));
+    const players = blackjackOnline.playerIds.map(playerSeat => {
+        const hand = blackjackOnline.handsByPlayer[playerSeat] || [];
+        const status = blackjackOnline.resultsByPlayer[playerSeat]
+            || blackjackOnline.statusesByPlayer[playerSeat]
+            || 'wartet';
+        const isCurrent = blackjackOnline.currentSeat === playerSeat && blackjackOnline.phase === 'playing';
+        const isLocalPlayer = playerSeat === seat;
+        const playerName = getBlackjackOnlineName(playerSeat);
+        const playerLabel = isLocalPlayer && playerName.toLowerCase() !== 'du'
+            ? `${playerName} (Du)`
+            : playerName;
+        const result = blackjackOnline.resultsByPlayer[playerSeat];
+        const positionClass = isLocalPlayer ? ' is-local-player' : ` is-opponent-${opponentPositions.get(playerSeat)}`;
+        const handValue = isLocalPlayer && hand.length ? ` · ${getBlackjackHandValue(hand)} Punkte` : '';
+        const cards = hand.length
+            ? hand.map(card => blackjackCardMarkup(card, !isLocalPlayer)).join('')
+            : '<span>Bereit</span>';
+        return `<article class="blackjack-online-player${positionClass}${isCurrent ? ' is-active' : ''}">
+            <div class="blackjack-online-player-heading">
+                <strong>${escapeHtml(playerLabel)}</strong>
+                <small>${escapeHtml(result || status)}${handValue} · Einsatz ${blackjackOnline.wagersByPlayer[playerSeat] || 100}</small>
+            </div>
+            <div class="blackjack-online-player-cards">${cards}</div>
+            <small class="blackjack-online-player-balance">${(blackjackOnline.balancesByPlayer[playerSeat] || 0).toLocaleString('de-DE')} Chips</small>
+        </article>`;
+    }).join('');
+    let actions;
+    if (!blackjackOnline.started) {
+        actions = '<button type="button" class="blackjack-action" disabled>WARTERAUM</button>';
+    } else if (['betting', 'settled'].includes(blackjackOnline.phase)) {
+        actions = online.mySeat === blackjackOnline.hostSeat
+            ? `<button type="button" class="blackjack-action primary" onclick="startOnlineBlackjackRound()" ${blackjackOnline.roundStartPending ? 'disabled' : ''}>${blackjackOnline.roundStartPending ? 'AUSTEILEN …' : blackjackOnline.phase === 'settled' ? 'NEUE RUNDE' : 'AUSTEILEN'}</button>`
+            : '<button type="button" class="blackjack-action" disabled>WARTET AUF GASTGEBER</button>';
+    } else if (isMyTurn) {
+        const hand = blackjackOnline.handsByPlayer[seat] || [];
+        actions = `<button type="button" class="blackjack-action primary" onclick="onlineBlackjackHit()">KARTE</button>
+            <button type="button" class="blackjack-action" onclick="onlineBlackjackStand()">STEHEN</button>
+            <button type="button" class="blackjack-action secondary" onclick="onlineBlackjackDouble()" ${hand.length !== 2 || myBalance < myWager ? 'disabled' : ''}>VERDOPPELN</button>`;
+    } else {
+        actions = '<button type="button" class="blackjack-action" disabled>WARTET AUF MITSPIELER</button>';
+    }
+
+    panel.innerHTML = `<section class="blackjack-panel blackjack-online-panel" aria-label="Blackjack online">
+        <header class="blackjack-heading">
+            <div class="blackjack-brand-mark" aria-hidden="true">♠</div>
+            <div><h2>BLACKJACK</h2><p>ONLINE-TISCH · RUNDE ${blackjackOnline.round}</p></div>
+            <div class="blackjack-balance">◈ ${myBalance.toLocaleString('de-DE')} Chips</div>
+        </header>
+        <div class="blackjack-table">
+            <div class="blackjack-table-rim"><div class="blackjack-felt">
+                <div class="blackjack-table-title">ROYAL BLACKJACK</div>
+                <div class="blackjack-table-subtitle">GEMEINSAM GEGEN DEN DEALER</div>
+                <div class="blackjack-dealer">
+                    <div class="blackjack-avatar" aria-hidden="true">🎩</div>
+                    <strong>DEALER</strong><small>CASINO BANK</small>
+                </div>
+                <div class="blackjack-dealer-cards">${dealerCards || '<span class="blackjack-card-placeholder">Dein Dealer wartet</span>'}</div>
+                <div class="blackjack-score-panel"><small>DEALER PUNKTE</small>
+                    <strong>${blackjackOnline.dealerHand.length && showDealerHand ? getBlackjackHandValue(blackjackOnline.dealerHand) : '?'}</strong></div>
+                <div class="blackjack-online-hands">${players}</div>
+            </div></div>
+        </div>
+        <p class="blackjack-status" role="status" aria-live="polite">${escapeHtml(blackjackOnline.message)}</p>
+        <section class="blackjack-controls" aria-label="Blackjack-Steuerung">
+            <div class="blackjack-wager-control"><span>DEIN EINSATZ</span><div class="blackjack-wager-row">
+                <button type="button" aria-label="Einsatz um 25 Chips verringern" onclick="adjustOnlineBlackjackWager(-25)" ${!canSetWager || myWager <= 25 ? 'disabled' : ''}>−</button>
+                <strong>${myWager.toLocaleString('de-DE')} Chips</strong>
+                <button type="button" aria-label="Einsatz um 25 Chips erhöhen" onclick="adjustOnlineBlackjackWager(25)" ${!canSetWager || myWager >= myBalance ? 'disabled' : ''}>+</button>
+            </div></div>
+            <div class="blackjack-actions">${actions}</div>
+            <div class="blackjack-deck-info"><span aria-hidden="true">🂠</span><small>${blackjackOnline.deck.length} KARTEN<br>IM STAPEL</small></div>
+        </section>
+        <footer class="blackjack-footer"><span>♠ BLACKJACK</span><span>♥ VIRTUELLE CHIPS</span><span>♦ 21 IST DAS ZIEL</span></footer>
+    </section>`;
+    refreshAllUI();
+}
+
 function renderActiveBoard() {
     if (hub.gameType === 'pacman') PacmanGame.render(ctx, metrics.size, metrics.size);
     else if (hub.gameType === 'madn') renderMadnBoard();
@@ -3407,6 +4126,7 @@ function renderActiveBoard() {
     else if (hub.gameType === 'battleship') renderBattleshipPanel();
     else if (hub.gameType === 'memory') renderMemoryPanel();
     else if (hub.gameType === 'wordchain') renderWordchainPanel();
+    else if (hub.gameType === 'blackjack') renderBlackjackPanel();
     else if (hub.gameType === 'uno') renderUnoBoard();
     else if (hub.gameType === 'romme') renderRommeBoard();
     else if (hub.gameType === 'maumau') renderMauMauBoard();
@@ -4556,8 +5276,11 @@ function performMadnRoll() {
     const cube = document.getElementById('dice-cube');
     cube.classList.add('rolling');
     const rolled = Math.floor(Math.random() * 6) + 1;
+    const rollingPlayerId = madn.players[madn.currentIdx]?.id;
 
     setTimeout(() => {
+        if (madn.phase !== 'ROLLING'
+            || madn.players[madn.currentIdx]?.id !== rollingPlayerId) return;
         cube.classList.remove('rolling');
         applyDiceRotation(rolled);
         madn.dice = rolled;
@@ -5817,7 +6540,25 @@ async function startNewGameFromVictory() {
 // --- 9. START & UI-SYNCHRONISATION ---
 function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
     const playerNameForSeat = getOnlinePlayerName(playerName, gameType, mySeat);
-    if (gameType === 'uno') {
+    if (gameType === 'blackjack') {
+        blackjackOnline.playerIds = [mySeat];
+        blackjackOnline.playerNames = { [mySeat]: playerNameForSeat };
+        blackjackOnline.balancesByPlayer = { [mySeat]: 2500 };
+        blackjackOnline.wagersByPlayer = { [mySeat]: 100 };
+        blackjackOnline.handsByPlayer = { [mySeat]: [] };
+        blackjackOnline.statusesByPlayer = { [mySeat]: 'waiting' };
+        blackjackOnline.resultsByPlayer = {};
+        blackjackOnline.dealerHand = [];
+        blackjackOnline.deck = [];
+        blackjackOnline.roundOrder = [];
+        blackjackOnline.currentSeat = null;
+        blackjackOnline.hostSeat = mySeat;
+        blackjackOnline.started = false;
+        blackjackOnline.phase = 'betting';
+        blackjackOnline.round = 0;
+        blackjackOnline.message = 'Warte auf mindestens einen Mitspieler.';
+        blackjackOnline.roundStartPending = false;
+    } else if (gameType === 'uno') {
         initUnoLobby(mySeat, playerNameForSeat);
     } else if (gameType === 'romme' || gameType === 'maumau') {
         initCardGameLobby(gameType, mySeat, playerNameForSeat);
@@ -5918,6 +6659,38 @@ function initGameForOnlineCreate(gameType, mySeat, playerName = '') {
     }
 }
 
+async function startOnlineBlackjackGame() {
+    if (!online.active || hub.gameType !== 'blackjack' || blackjackOnline.started || onlineStartPending
+        || online.mySeat !== blackjackOnline.hostSeat) return;
+    onlineStartPending = true;
+    syncUnoLobbyPanel();
+    try {
+        await syncOnlineStateNow();
+        if (!online.active || blackjackOnline.started
+            || online.mySeat !== blackjackOnline.hostSeat) return;
+        if (blackjackOnline.playerIds.length < 2 || blackjackOnline.playerIds.length > 3) {
+            document.getElementById('uno-lobby-hint').textContent = 'Blackjack braucht 2 bis 3 Mitspieler.';
+            return;
+        }
+
+        const { data, error } = await sbClient.rpc('start_blackjack_game', {
+            p_room_code: online.roomCode,
+            p_host_seat: online.mySeat
+        });
+        if (error || !data || !data.state || !data.version) {
+            showOnlineError(error ? error.message : 'Die Blackjack-Partie konnte nicht gestartet werden.');
+            return;
+        }
+        lastOnlineVersion = data.version;
+        applyRemotePayload(data.state);
+    } catch (error) {
+        showOnlineError(error.message || String(error));
+    } finally {
+        onlineStartPending = false;
+        syncUnoLobbyPanel();
+    }
+}
+
 async function startOnlineUnoGame() {
     if (!online.active || hub.gameType !== 'uno' || uno.started || online.mySeat !== uno.hostSeat) return;
     await syncOnlineStateNow();
@@ -5954,6 +6727,7 @@ async function startOnlineUnoGame() {
 }
 
 async function startOnlineCardGame() {
+    if (hub.gameType === 'blackjack') return startOnlineBlackjackGame();
     if (['madn', 'muehle', 'dame'].includes(hub.gameType)) return startOnlineClassicGame();
     if (hub.gameType === 'uno') return startOnlineUnoGame();
     if (hub.gameType === 'slf') return startOnlineSlfGame();
@@ -6489,7 +7263,24 @@ function startLocalGame() {
         return;
     }
 
-    if (gType === 'madn') {
+    if (gType === 'blackjack') {
+        blackjack.playerName = normalizeUnoPlayerName(document.getElementById('blackjack-player-name').value, 1);
+        blackjack.balance = 2500;
+        blackjack.wager = 100;
+        blackjack.deck = [];
+        blackjack.playerHand = [];
+        blackjack.dealerHand = [];
+        blackjack.phase = 'betting';
+        blackjack.message = 'Wähle deinen Einsatz und teile die Karten aus.';
+        blackjack.result = '';
+        hub.gameType = 'blackjack';
+        closeSetupModal();
+        enterGameView();
+        document.getElementById('game-log').innerHTML = '';
+        logEvent('♠ Blackjack-Tisch eröffnet. Viel Glück – es wird nur mit virtuellen Chips gespielt.', '#f5df9d');
+        refreshAllUI();
+        renderBlackjackPanel();
+    } else if (gType === 'madn') {
         madn.started = true;
         madn.hostSeat = null;
         const list = [];
@@ -7044,6 +7835,28 @@ function refreshAllUI() {
             sub = `${wordchain.scoresByPlayer[wordchain.turn] || 0} Wörter · ${wordchain.consecutivePasses}/3 Pässe`;
             playerName = title;
             color = '#38bdf8';
+        } else if (hub.gameType === 'blackjack') {
+            const activeSeat = online.active ? blackjackOnline.currentSeat : 1;
+            title = online.active
+                ? (blackjackOnline.started ? getBlackjackOnlineName(activeSeat || online.mySeat) : 'Warteraum')
+                : blackjack.playerName;
+            status = online.active && !blackjackOnline.started
+                ? `${blackjackOnline.playerIds.length}/3 Plätze`
+                : online.active && blackjackOnline.phase === 'playing'
+                    ? 'Blackjack · Zug'
+                    : online.active && blackjackOnline.phase === 'settled'
+                        ? 'Runde beendet'
+                        : 'Blackjack';
+            hint = online.active && !blackjackOnline.started
+                ? 'Warte auf Mitspieler und den Gastgeber.'
+                : online.active && blackjackOnline.phase === 'playing'
+                    ? blackjackOnline.currentSeat === online.mySeat ? 'Du bist am Zug.' : `${title} ist am Zug.`
+                    : online.active ? blackjackOnline.message : blackjack.message;
+            sub = online.active
+                ? `Dein Guthaben: ${(blackjackOnline.balancesByPlayer[online.mySeat] || 0).toLocaleString('de-DE')} Chips`
+                : `Guthaben: ${blackjack.balance.toLocaleString('de-DE')} Chips`;
+            playerName = title;
+            color = '#f5df9d';
         }
 
         document.getElementById('turn-badge-dot').style.backgroundColor = color;
@@ -7055,6 +7868,33 @@ function refreshAllUI() {
         document.getElementById('btn-deselect').classList.add('hidden');
 
         grid.innerHTML = '';
+        if (hub.gameType === 'blackjack') {
+            grid.className = `players-grid${online.active ? ' four-cols' : ''}`;
+            const playerIds = online.active ? blackjackOnline.playerIds : [1];
+            playerIds.forEach(id => {
+                const isCurrent = online.active
+                    ? blackjackOnline.currentSeat === id && blackjackOnline.phase === 'playing'
+                    : id === 1 && blackjack.phase === 'playing';
+                const playerCard = document.createElement('div');
+                playerCard.className = `player-card${isCurrent ? ' active' : ''}`;
+                const name = document.createElement('span');
+                name.className = 'player-card-name';
+                name.textContent = online.active ? getBlackjackOnlineName(id) : blackjack.playerName;
+                const top = document.createElement('div');
+                top.className = 'player-card-top';
+                top.appendChild(name);
+                playerCard.appendChild(top);
+                const stats = document.createElement('div');
+                stats.className = 'player-card-stats';
+                stats.textContent = online.active
+                    ? `${(blackjackOnline.balancesByPlayer[id] || 0).toLocaleString('de-DE')} Chips`
+                    : `${blackjack.balance.toLocaleString('de-DE')} Chips`;
+                playerCard.appendChild(stats);
+                grid.appendChild(playerCard);
+            });
+            return;
+        }
+
         if (hub.gameType === 'slf') {
             const playerColors = ['#34d399', '#fbbf24', '#60a5fa', '#f87171', '#c084fc', '#fb923c'];
             slf.playerIds.forEach((id, index) => {

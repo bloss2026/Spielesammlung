@@ -1,8 +1,9 @@
-const CACHE_NAME = 'boardgame-hub-pwa-v85';
+const CACHE_NAME = 'boardgame-hub-pwa-v93';
 const ASSET_PATHS = [
   './',
   './index.html',
   './styles.css',
+  './blackjack.css',
   './app.js',
   './icon.svg',
   './three.min.js',
