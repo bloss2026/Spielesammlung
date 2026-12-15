@@ -35,6 +35,92 @@ html, body {
     display: none !important;
 }
 
+.pwa-update-notice {
+    position: fixed;
+    z-index: 3000;
+    left: 50%;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: min(620px, calc(100vw - 24px));
+    padding: 14px;
+    transform: translateX(-50%);
+    border: 1px solid rgba(134, 239, 172, 0.45);
+    border-radius: 14px;
+    background: rgba(2, 24, 17, 0.97);
+    color: #f0fdf4;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.pwa-update-copy {
+    display: grid;
+    gap: 3px;
+    font-size: 0.82rem;
+}
+
+.pwa-update-copy strong {
+    color: #bbf7d0;
+}
+
+.pwa-update-copy span {
+    color: rgba(240, 253, 244, 0.78);
+}
+
+.pwa-update-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.pwa-update-apply,
+.pwa-update-dismiss {
+    min-height: 40px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pwa-update-apply {
+    border: 1px solid #86efac;
+    background: #166534;
+    color: #f0fdf4;
+}
+
+.pwa-update-apply:disabled {
+    cursor: wait;
+    opacity: 0.7;
+}
+
+.pwa-update-dismiss {
+    border: 1px solid rgba(240, 253, 244, 0.24);
+    background: transparent;
+    color: rgba(240, 253, 244, 0.82);
+}
+
+.pwa-update-apply:focus-visible,
+.pwa-update-dismiss:focus-visible {
+    outline: 2px solid #fcd34d;
+    outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+    .pwa-update-notice {
+        align-items: stretch;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .pwa-update-actions {
+        justify-content: flex-end;
+    }
+}
+
 .app-shell {
     display: flex;
     flex-direction: column;

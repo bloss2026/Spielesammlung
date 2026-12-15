@@ -1031,13 +1031,67 @@
 
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
-            registration.update();
-        }).catch(() => {});
-
         let refreshing = false;
+        let updateAccepted = false;
+        let updateDismissed = false;
+        let registration = null;
+        const updateNotice = document.getElementById('pwa-update-notice');
+        const updateButton = document.getElementById('pwa-update-apply');
+        const dismissButton = document.getElementById('pwa-update-dismiss');
+
+        const showUpdateNotice = () => {
+            if (!navigator.serviceWorker.controller || !registration || !registration.waiting || updateDismissed) return;
+            updateNotice.classList.remove('hidden');
+        };
+
+        const checkForUpdate = () => {
+            if (!registration || !navigator.onLine || document.visibilityState !== 'visible') return;
+            registration.update().catch((error) => {
+                console.warn('Die PWA konnte nicht auf Updates geprüft werden.', error);
+            });
+        };
+
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registered) => {
+            registration = registered;
+            registration.addEventListener('updatefound', () => {
+                const installingWorker = registration.installing;
+                if (!installingWorker) return;
+                installingWorker.addEventListener('statechange', () => {
+                    if (installingWorker.state === 'installed') {
+                        updateDismissed = false;
+                        showUpdateNotice();
+                    }
+                });
+            });
+
+            if (registration.waiting) showUpdateNotice();
+            checkForUpdate();
+            window.setInterval(checkForUpdate, 60 * 60 * 1000);
+        }).catch((error) => {
+            console.warn('Der Service Worker konnte nicht registriert werden.', error);
+        });
+
+        document.addEventListener('visibilitychange', checkForUpdate);
+        window.addEventListener('online', checkForUpdate);
+
+        updateButton.addEventListener('click', () => {
+            if (!registration || !registration.waiting) {
+                updateNotice.classList.add('hidden');
+                return;
+            }
+            updateAccepted = true;
+            updateButton.disabled = true;
+            updateButton.textContent = 'Wird aktualisiert …';
+            registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        });
+
+        dismissButton.addEventListener('click', () => {
+            updateDismissed = true;
+            updateNotice.classList.add('hidden');
+        });
+
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (refreshing) return;
+            if (!updateAccepted || refreshing) return;
             refreshing = true;
             window.location.reload();
         });
