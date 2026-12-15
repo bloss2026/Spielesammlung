@@ -2861,26 +2861,12 @@ function openGameSetup(gameType, tab = 'local') {
     document.getElementById('btn-online-create').classList.remove('hidden');
     document.getElementById('btn-online-create').disabled = false;
     document.getElementById('btn-online-join').disabled = false;
-    const gameMigrationNote = ['romme', 'maumau'].includes(gameType)
-        ? 'Für bestehende Supabase-Installationen: Führe CardGamesOnlineMigration.sql nach UnoShortRoomCodesMigration.sql aus. Karten sind nicht vor technischer Einsicht geschützt.'
-        : gameType === 'madn'
-            ? 'Für Online-Mensch-ärgere-dich-nicht müssen MadnPlayerColorsMigration.sql und danach MadnOpeningRollMigration.sql nach OnlinePlayerAssignmentMigration.sql, OnlineGameStartMigration.sql und AdditionalGamesMigration.sql in Supabase ausgeführt werden.'
-        : gameType === 'uno'
-            ? 'Für bestehende Supabase-Installationen: Stelle sicher, dass UnoPlayerNamesMigration.sql und UnoShortRoomCodesMigration.sql ausgeführt wurden. '
-                + 'Karten sind in der Oberfläche verdeckt, der aktuelle Raum-Sync ist aber nicht gegen technische Einsicht abgesichert.'
-            : gameType === 'slf'
-                ? 'Für bestehende Supabase-Installationen: Führe nach SlfOnlineMigration.sql, SlfSixPlayerRoundsMigration.sql und SlfManualReviewMigration.sql SlfDraftSyncMigration.sql aus. Diese Migration ersetzt eine eventuell bereits ausgeführte SlfAnswerCollectionMigration.sql.'
-                : ['memory', 'wordchain'].includes(gameType)
-                    ? 'Für neue Online-Spieltypen müssen OnlinePlayerAssignmentMigration.sql, AdditionalGamesMigration.sql und SingleOpenOnlineRoomMigration.sql in dieser Reihenfolge ausgeführt werden.'
-                    : ['connect4', 'kniffel', 'battleship'].includes(gameType)
-                        ? 'Für bestehende Supabase-Installationen muss AdditionalGamesMigration.sql in Supabase ausgeführt werden.'
-            : '';
-    document.getElementById('online-setup-note').textContent = [
-        'Für automatische Spielerzuweisung muss OnlinePlayerAssignmentMigration.sql in Supabase ausgeführt sein.',
-        'Für die Erkennung und Begrenzung offener Räume muss SingleOpenOnlineRoomMigration.sql ausgeführt sein.',
-        gameType === 'wordchain' ? 'Die Wortprüfung nutzt das deutsche Wiktionary und benötigt eine Internetverbindung.' : '',
-        gameMigrationNote
-    ].filter(Boolean).join(' ');
+    const onlineSetupNote = document.getElementById('online-setup-note');
+    const showWordchainInternetNote = gameType === 'wordchain';
+    onlineSetupNote.textContent = showWordchainInternetNote
+        ? 'Die Wortprüfung nutzt das deutsche Wiktionary und benötigt eine Internetverbindung.'
+        : '';
+    onlineSetupNote.classList.toggle('hidden', !showWordchainInternetNote);
 
     document.getElementById('madn-rules-box').classList.toggle('hidden', gameType !== 'madn');
 
