@@ -1936,7 +1936,7 @@ async function syncOnlineStateNow() {
             return;
         }
         if (data.version > lastOnlineVersion && data.state && requestRevision === onlineStateRevision) {
-            if (hub.gameType === 'madn' && madn.phase === 'MOVING') return;
+            if (hub.gameType === 'madn' && isMadnLocalActionInProgress()) return;
             lastOnlineVersion = data.version;
             applyRemotePayload(data.state);
         }
@@ -4286,6 +4286,16 @@ function canControlMadn(player) {
     return !player.isAI;
 }
 
+function isMadnLocalActionInProgress() {
+    if (!online.active || madn.phase === 'GAME_OVER') return false;
+    const player = madn.players[madn.currentIdx];
+    if (!player || !canControlMadn(player)) return false;
+    return madn.phase === 'START_ROLLING'
+        || madn.phase === 'ROLLING'
+        || madn.phase === 'SELECT_PIECE'
+        || madn.phase === 'MOVING';
+}
+
 function applyMadnRemote(remote) {
     const wasOpeningRollInProgress = madn.phase === 'START_ROLLING';
     madn.players = normalizeMadnPlayerColors(remote.players || []);
@@ -4541,6 +4551,7 @@ function performMadnRoll() {
     madn.rollsUsed++;
     refreshAllUI();
     sfx.diceRoll();
+    pushOnlineState();
 
     const cube = document.getElementById('dice-cube');
     cube.classList.add('rolling');

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boardgame-hub-pwa-v84';
+const CACHE_NAME = 'boardgame-hub-pwa-v85';
 const ASSET_PATHS = [
   './',
   './index.html',
