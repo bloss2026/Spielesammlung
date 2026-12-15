@@ -1236,16 +1236,17 @@ function syncMadnOnlineChatVisibility() {
     }
 }
 
-function toggleMadnOnlineChat(open) {
+function toggleMadnOnlineChat(open, focusInput = true) {
     const panel = document.getElementById('madn-online-chat');
+    const wasOpen = !panel.classList.contains('hidden');
     const shouldOpen = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
     panel.classList.toggle('hidden', !shouldOpen);
     document.getElementById('madn-chat-toggle').classList.toggle('hidden', shouldOpen);
     document.getElementById('madn-chat-toggle').setAttribute('aria-expanded', String(shouldOpen));
-    if (shouldOpen) document.getElementById('madn-chat-input').focus();
+    if (shouldOpen && focusInput && !wasOpen) document.getElementById('madn-chat-input').focus();
 }
 
-function appendMadnChatMessage(payload) {
+function appendMadnChatMessage(payload, openForIncoming = false) {
     if (!payload || !Number.isInteger(payload.seat) || payload.seat < 0 || payload.seat > 3
         || typeof payload.text !== 'string') return;
     const player = madn.players.find(candidate => candidate.id === payload.seat);
@@ -1273,6 +1274,7 @@ function appendMadnChatMessage(payload) {
     list.appendChild(item);
     while (list.children.length > 100) list.firstElementChild.remove();
     list.scrollTop = list.scrollHeight;
+    if (openForIncoming && payload.seat !== online.mySeat) toggleMadnOnlineChat(true, false);
 }
 
 function startMadnOnlineChat() {
@@ -1290,7 +1292,7 @@ function startMadnOnlineChat() {
     });
     madnChatChannel = channel;
     channel
-        .on('broadcast', { event: 'chat-message' }, ({ payload }) => appendMadnChatMessage(payload))
+        .on('broadcast', { event: 'chat-message' }, ({ payload }) => appendMadnChatMessage(payload, true))
         .subscribe(status => {
             if (madnChatChannel !== channel) return;
             if (status === 'SUBSCRIBED') {
