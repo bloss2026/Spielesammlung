@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Klondike Solitär</title>
+  <link rel="stylesheet" href="./Solitär.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Kopfleiste -->
+    <header class="top-bar">
+      <div class="brand">
+        <span>♠</span>
+        <span>SOLITÄR</span>
+      </div>
+      <div class="hud-pills">
+        <div class="pill">Punkte: <strong id="hudScore">0</strong></div>
+        <div class="pill">Züge: <strong id="hudMoves">0</strong></div>
+        <div class="pill">Zeit: <strong id="hudTime">00:00</strong></div>
+      </div>
+    </header>
+
+    <!-- Steuerungsleiste -->
+    <nav class="toolbar" aria-label="Spielsteuerung">
+      <div class="btn-group">
+        <button id="btnNew" class="btn btn-gold" type="button">Neu</button>
+        <button id="btnUndo" class="btn" type="button" disabled>Zurück</button>
+        <button id="btnHint" class="btn" type="button">Tipp</button>
+        <button id="btnAuto" class="btn btn-green" type="button" style="display:none;">Auto-Ziel</button>
+      </div>
+      <div class="btn-group">
+        <button id="btnDrawMode" class="btn" type="button">Zug: 1</button>
+        <button id="btnAudio" class="btn" type="button">Ton: An</button>
+      </div>
+    </nav>
+
+    <!-- Haupt-Spielfeld -->
+    <main class="board" id="board">
+      <!-- Obere Reihe: Nachziehstapel (1), Ablage (2), 4 Foundations (4-7) -->
+      <section class="top-row" aria-label="Stapel und Ablage">
+        <div id="stockSlot" class="slot" title="Nachziehstapel">
+          <span class="slot-watermark">↻</span>
+        </div>
+        <div id="wasteZone" class="waste-zone" title="Ablage"></div>
+        <div id="found-0" class="slot" data-found="0"><span class="slot-watermark suit-red">♥</span></div>
+        <div id="found-1" class="slot" data-found="1"><span class="slot-watermark suit-red">♦</span></div>
+        <div id="found-2" class="slot" data-found="2"><span class="slot-watermark">♠</span></div>
+        <div id="found-3" class="slot" data-found="3"><span class="slot-watermark">♣</span></div>
+      </section>
+
+      <!-- Untere Reihe: 7 Tableau-Spalten -->
+      <section class="tableau-row" id="tableauRow" aria-label="Tableau">
+        <div id="tab-0" class="tableau-col" data-tab="0"></div>
+        <div id="tab-1" class="tableau-col" data-tab="1"></div>
+        <div id="tab-2" class="tableau-col" data-tab="2"></div>
+        <div id="tab-3" class="tableau-col" data-tab="3"></div>
+        <div id="tab-4" class="tableau-col" data-tab="4"></div>
+        <div id="tab-5" class="tableau-col" data-tab="5"></div>
+        <div id="tab-6" class="tableau-col" data-tab="6"></div>
+      </section>
+    </main>
+
+    <!-- Status-Hinweis -->
+    <footer id="statusBar" class="status-bar">
+      Tippe auf eine Karte für den besten Zug oder ziehe sie direkt auf ein Zielfeld.
+    </footer>
+  </div>
+
+  <!-- Sieges-Canvas (Kaskade) -->
+  <canvas id="victoryCanvas" class="victory-canvas"></canvas>
+
+  <!-- Sieges-Modal -->
+  <div id="modalBg" class="modal-bg" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-title">🎉 Herzlichen Glückwunsch!</div>
+      <div id="modalBody" class="modal-body"></div>
+      <div class="btn-group" style="justify-content:center;">
+        <button id="btnModalNew" class="btn btn-gold" type="button">Neues Spiel</button>
+        <button id="btnModalClose" class="btn" type="button">Schließen</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./Solitär.js"></script>
+</body>
+</html>
+```

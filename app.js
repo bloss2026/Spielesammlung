@@ -5,98 +5,6 @@
  * ============================================================================
  */
 
-// New game modules
-    function getTicWinner(board) {
-        const lines = [
-            [0, 1, 2], [3, 4, 5], [6, 7, 8],
-            [0, 3, 6], [1, 4, 7], [2, 5, 8],
-            [0, 4, 8], [2, 4, 6]
-        ];
-        for (const line of lines) {
-            if (board[line[0]] && board[line[0]] === board[line[1]] && board[line[1]] === board[line[2]]) return board[line[0]];
-        }
-        return board.every(Boolean) ? 3 : null;
-    }
-
-    function renderTicBoard() {
-        const { size } = metrics;
-        const pad = size * 0.08;
-        const cell = (size - pad * 2) / 3;
-        ctx.clearRect(0, 0, size, size);
-        ctx.fillStyle = '#edd0a4';
-        ctx.fillRect(0, 0, size, size);
-        ctx.strokeStyle = '#5c3718';
-        ctx.lineWidth = Math.max(3, size * 0.018);
-
-        for (let i = 1; i < 3; i++) {
-            ctx.beginPath();
-            ctx.moveTo(pad + i * cell, pad);
-            ctx.lineTo(pad + i * cell, pad + 3 * cell);
-            ctx.moveTo(pad, pad + i * cell);
-            ctx.lineTo(pad + 3 * cell, pad + i * cell);
-            ctx.stroke();
-        }
-
-        tic.board.forEach((value, index) => {
-            if (!value) return;
-            const r = Math.floor(index / 3), c = index % 3;
-            const cx = pad + (c + 0.5) * cell, cy = pad + (r + 0.5) * cell;
-            ctx.save();
-            ctx.lineWidth = Math.max(5, size * 0.045);
-            ctx.strokeStyle = value === 1 ? '#dc2626' : '#2563eb';
-            if (value === 1) {
-                ctx.beginPath();
-                ctx.moveTo(cx - cell * 0.25, cy - cell * 0.25);
-                ctx.lineTo(cx + cell * 0.25, cy + cell * 0.25);
-                ctx.moveTo(cx + cell * 0.25, cy - cell * 0.25);
-                ctx.lineTo(cx - cell * 0.25, cy + cell * 0.25);
-                ctx.stroke();
-            } else {
-                ctx.beginPath();
-                ctx.arc(cx, cy, cell * 0.28, 0, Math.PI * 2);
-                ctx.stroke();
-            }
-            ctx.restore();
-        });
-    }
-
-    function executeTicMove(index) {
-        if (tic.winner || tic.board[index]) return;
-        tic.board[index] = tic.turn;
-        tic.winner = getTicWinner(tic.board);
-        if (tic.winner) {
-            refreshAllUI(); renderTicBoard();
-            if (tic.winner === 3) showVictoryModal(false);
-            else showVictoryModal(false);
-            return;
-        }
-        tic.turn = tic.turn === 1 ? 2 : 1;
-        refreshAllUI(); renderTicBoard();
-        scheduleTicAI();
-    }
-
-    function scheduleTicAI() {
-        if (tic.winner || tic.roles[tic.turn] === 'human') return;
-        const turn = tic.turn;
-        setTimeout(() => {
-            if (tic.winner || tic.turn !== turn) return;
-            const empty = tic.board.map((v, i) => v ? null : i).filter(v => v !== null);
-            if (!empty.length) return;
-            let pick = empty[Math.floor(Math.random() * empty.length)];
-            if (tic.roles[turn] === 'ai_smart') {
-                for (const index of empty) {
-                    const test = tic.board.slice();
-                    test[index] = turn;
-                    if (getTicWinner(test) === turn) { pick = index; break; }
-                    const opponent = turn === 1 ? 2 : 1;
-                    test[index] = opponent;
-                    if (getTicWinner(test) === opponent) pick = index;
-                }
-            }
-            executeTicMove(pick);
-        }, 450);
-    }
-
     function shuffleCards(cards) {
         for (let i = cards.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
@@ -1211,6 +1119,7 @@ const hub = {
 };
 
 let sbClient = null;
+let skatRoomSession = null;
 let onlineSyncTimer = null;
 let lastOnlineVersion = 0;
 let onlineStateRevision = 0;
@@ -1236,6 +1145,40 @@ function initSupabase() {
     sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
     return true;
 }
+
+window.SkatBridge = {
+    async rpc(method, params) {
+        const allowedMethods = new Set([
+            'create_skat_room',
+            'delete_madn_game',
+            'get_madn_game',
+            'join_skat_room',
+            'get_skat_game',
+            'start_skat_game',
+            'update_skat_game'
+        ]);
+        if (!allowedMethods.has(method)) throw new Error('Nicht erlaubter Skat-Onlineaufruf.');
+        if (!sbClient && !initSupabase()) throw new Error('Supabase konnte nicht geladen werden.');
+        const { data, error } = await sbClient.rpc(method, params || {});
+        if (error) throw new Error(error.message);
+        return data;
+    },
+    registerRoom(roomCode, isHost) {
+        if (!isValidRoomCode(roomCode)) throw new Error('Ungültiger Skat-Raum-Code.');
+        skatRoomSession = { roomCode, isHost: isHost === true };
+    },
+    async leaveRoom() {
+        if (skatRoomSession && skatRoomSession.isHost) {
+            await window.SkatBridge.rpc('delete_madn_game', {
+                p_room_code: skatRoomSession.roomCode
+            });
+        }
+        skatRoomSession = null;
+    },
+    roomClosed() {
+        return goHome({ roomEnded: true, roomAlreadyMissing: true });
+    }
+};
 
 function startOnlineSync() {
     if (onlineSyncTimer) clearInterval(onlineSyncTimer);
@@ -2173,7 +2116,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('pagehide', () => {
-    if (!online.active || !online.isHost || !online.roomCode) return;
+    const roomCode = online.active && online.isHost && online.roomCode
+        ? online.roomCode
+        : skatRoomSession && skatRoomSession.isHost
+            ? skatRoomSession.roomCode
+            : null;
+    if (!roomCode) return;
     fetch(`${SUPABASE_URL}/rest/v1/rpc/delete_madn_game`, {
         method: 'POST',
         headers: {
@@ -2181,13 +2129,22 @@ window.addEventListener('pagehide', () => {
             Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
             'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ p_room_code: online.roomCode }),
+        body: JSON.stringify({ p_room_code: roomCode }),
         keepalive: true
     }).catch(error => console.error('Der Online-Raum konnte beim Verlassen nicht gelöscht werden:', error));
 });
 
 // --- 3. NAVIGATION, MODALS & REGELTEXTE ---
 const GAME_INFO = {
+    solitaire: {
+        title: 'Solitär',
+        icon: '🃏',
+        rules: [
+            '<p><strong>Ziel:</strong> Lege alle Karten auf die vier Zielstapel, jeweils vom Ass bis zum König in derselben Farbe.</p>',
+            '<p><strong>Tableau:</strong> Lege Karten absteigend und abwechselnd rot und schwarz. Auf leere Spalten darf nur ein König.</p>',
+            '<p><strong>Nachziehstapel:</strong> Ziehe Karten auf den Ablagestapel und nutze freie Züge, um verdeckte Karten aufzudecken.</p>'
+        ]
+    },
     pacman: {
         title: 'Pac-Man',
         icon: '🟡',
@@ -2322,6 +2279,15 @@ const GAME_INFO = {
             '<p><strong>Kartenwerte:</strong> Zahlenkarten zählen ihren Wert, Bildkarten 10 und Asse 1 oder 11 (je nachdem, was besser passt).</p>',
             '<p><strong>Aktionen:</strong> Karte zieht eine Karte, Stehen beendet deinen Zug. Mit genau zwei Startkarten kannst du deinen Einsatz verdoppeln und erhältst genau eine weitere Karte. In Online-Partien spielen 2 bis 3 Personen nacheinander mit einer eigenen Hand gegen denselben Dealer.</p>',
             '<p><strong>Auszahlung:</strong> Ein normaler Gewinn zahlt 1:1, ein Blackjack 3:2, ein Gleichstand gibt den Einsatz zurück. Gespielt wird ausschließlich mit virtuellen Chips.</p>'
+        ]
+    },
+    skat: {
+        title: 'Skat',
+        icon: '♠',
+        rules: [
+            '<p><strong>Ziel:</strong> Als Alleinspieler gewinnst du mit mindestens 61 Augen. Die beiden Gegenspieler spielen gemeinsam dagegen.</p>',
+            '<p><strong>Reizen:</strong> Biete zulässige Spielwerte oder passe. Der Höchstbietende nimmt den Skat auf oder spielt Hand.</p>',
+            '<p><strong>Spiel:</strong> Sage Farbe, Grand oder Null an. Es gilt Bedienpflicht; Trümpfe schlagen die angespielte Farbe. Nach zehn Stichen wird gewertet.</p>'
         ]
     }
 };
@@ -2461,12 +2427,7 @@ function recordRecentlyPlayed(gameId) {
 
 renderGameCollection();
 
-const tic = {
-    board: Array(9).fill(0),
-    turn: 1,
-    winner: null,
-    roles: { 1: 'human', 2: 'ai_easy' }
-};
+let ticPlayerRoles = ['human', 'ai_easy'];
 
 const connect4 = {
     board: Array(42).fill(0),
@@ -2693,30 +2654,46 @@ async function goHome({ roomEnded = false, roomAlreadyMissing = false, fromHisto
         if (!window.confirm(message)) return false;
     }
 
-    if (onlineBackGuardArmed && !fromHistory) {
-        onlineBackGuardArmed = false;
-        window.history.back();
+    if (hub.gameType === 'skat' && window.SkatBridge) {
+        try {
+            await window.SkatBridge.leaveRoom();
+        } catch (error) {
+            console.error('Der Skat-Raum konnte nicht verlassen werden:', error);
+            alert(`Der Skat-Raum konnte nicht geschlossen werden: ${error.message || String(error)}`);
+            return false;
+        }
     }
 
     const roomCode = online.roomCode;
     const shouldDeleteRoom = online.active && online.isHost && roomCode && !roomAlreadyMissing;
-    stopMadnOnlineChat();
-    online.active = false;
-    online.isHost = false;
 
-    if (shouldDeleteRoom && sbClient) {
+    if (shouldDeleteRoom) {
         try {
+            if (!sbClient) throw new Error('Die Supabase-Verbindung ist nicht verfügbar.');
             const { error } = await sbClient.rpc('delete_madn_game', {
                 p_room_code: roomCode
             });
             if (error) throw error;
         } catch (error) {
             console.error('Der Online-Raum konnte nicht gelöscht werden:', error);
-            alert('Der Online-Raum konnte nicht aus Supabase gelöscht werden. Andere Spieler werden möglicherweise nicht automatisch zur Startseite geleitet.');
+            alert(`Der Online-Raum konnte nicht aus Supabase gelöscht werden: ${error.message || String(error)}. Bitte prüfe die Verbindung und versuche es erneut.`);
+            return false;
         }
     }
 
+    if (onlineBackGuardArmed && !fromHistory) {
+        onlineBackGuardArmed = false;
+        window.history.back();
+    }
+
+    stopMadnOnlineChat();
+    online.active = false;
+    online.isHost = false;
+
     const gameView = document.getElementById('game-view');
+    document.getElementById('tic-game-frame').src = 'about:blank';
+    document.getElementById('pacman-game-frame').src = 'about:blank';
+    document.getElementById('skat-game-frame').src = 'about:blank';
     if (document.fullscreenElement === gameView && document.exitFullscreen) {
         document.exitFullscreen().catch(error => console.error('Vollbild konnte nicht beendet werden:', error));
     }
@@ -2766,6 +2743,10 @@ function enterGameView() {
     hub.view = 'GAME';
     const info = GAME_INFO[hub.gameType];
     const isMadn = hub.gameType === 'madn';
+    const isSolitaire = hub.gameType === 'solitaire';
+    const isTic = hub.gameType === 'tic';
+    const isPacman = hub.gameType === 'pacman';
+    const isSkat = hub.gameType === 'skat';
     const is3dGame = ['madn', 'muehle', 'dame'].includes(hub.gameType);
     const isClassic3dGame = ['muehle', 'dame'].includes(hub.gameType);
     const isExtraGame = ['connect4', 'kniffel', 'battleship', 'memory', 'wordchain', 'blackjack'].includes(hub.gameType);
@@ -2779,13 +2760,19 @@ function enterGameView() {
     gameView.classList.toggle('extra-game', isExtraGame);
     gameView.classList.toggle('blackjack-game', hub.gameType === 'blackjack');
     gameView.classList.toggle('madn-game', isMadn);
-    gameView.classList.toggle('pacman-game', hub.gameType === 'pacman');
+    gameView.classList.toggle('pacman-game', isPacman);
+    gameView.classList.toggle('solitaire-game', isSolitaire);
+    gameView.classList.toggle('tic-game', isTic);
+    gameView.classList.toggle('skat-game', isSkat);
     gameView.classList.toggle('madn-3d', is3dGame);
     document.getElementById('madn-immersive-header').classList.add('hidden');
     document.getElementById('board-view-controls').classList.add('hidden');
     document.getElementById('madn-camera-controls').classList.add('hidden');
     document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn);
-    document.getElementById('pacman-controls').classList.toggle('hidden', hub.gameType !== 'pacman');
+    document.getElementById('solitaire-game-panel').classList.toggle('hidden', !isSolitaire);
+    document.getElementById('tic-game-panel').classList.toggle('hidden', !isTic);
+    document.getElementById('pacman-game-panel').classList.toggle('hidden', !isPacman);
+    document.getElementById('skat-game-panel').classList.toggle('hidden', !isSkat);
     document.getElementById('madn-minimal-home').textContent = isMadn ? '← Spiele' : '← Zurück';
     document.getElementById('btn-board-3d').setAttribute('aria-pressed', String(isMadn));
     document.getElementById('btn-board-3d').textContent = isMadn ? '3D: Ein' : '3D: Aus';
@@ -2816,8 +2803,8 @@ function enterGameView() {
     document.getElementById('madn-camera-controls').classList.add('hidden');
 
     document.getElementById('btn-home').classList.remove('hidden');
-    document.getElementById('btn-toggle-log').classList.remove('hidden');
-    document.getElementById('btn-setup').classList.remove('hidden');
+    document.getElementById('btn-toggle-log').classList.toggle('hidden', isSolitaire || isTic || isPacman || isSkat);
+    document.getElementById('btn-setup').classList.toggle('hidden', isSolitaire || isPacman || isSkat);
 
     document.getElementById('header-icon').textContent = info.icon;
     document.getElementById('header-title').textContent = info.title;
@@ -2825,87 +2812,39 @@ function enterGameView() {
     const show3D = is3dGame && gameView.classList.contains('madn-3d') && !!madn3dRenderer;
     gameView.classList.toggle('immersive-3d-game', show3D && isClassic3dGame);
     document.getElementById('madn-minimal-controls').classList.toggle('hidden', !isMadn && !show3D);
-    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf' || isExtraGame || show3D);
+    document.getElementById('gameCanvas').classList.toggle('hidden', hub.gameType === 'slf' || isExtraGame || isTic || isPacman || isSkat || show3D);
     madn3dCanvas.classList.toggle('hidden', !show3D);
+    if (isTic) {
+        const params = new URLSearchParams({ p1: ticPlayerRoles[0], p2: ticPlayerRoles[1] });
+        document.getElementById('tic-game-frame').src = `./TicTacToe.html?${params}`;
+    }
+    if (isPacman) document.getElementById('pacman-game-frame').src = './Pacman.html';
+    if (isSkat) document.getElementById('skat-game-frame').src = './Skat.html';
     updateBoardDimensions();
     if (isMadn && !document.fullscreenElement) {
         toggleMadnFullscreen();
     }
 }
 
-let pacmanModulePromise = null;
-function isPacmanModuleReady() {
-    return window.PacmanGame
-        && ['start', 'update', 'render', 'setDirection', 'togglePause', 'getSnapshot']
-            .every(method => typeof window.PacmanGame[method] === 'function');
-}
-
-function ensurePacmanModule() {
-    if (isPacmanModuleReady()) return Promise.resolve();
-    if (pacmanModulePromise) return pacmanModulePromise;
-
-    pacmanModulePromise = new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = new URL('./pacman.js?v=71', document.baseURI).href;
-        script.async = true;
-        script.onload = () => isPacmanModuleReady()
-            ? resolve()
-            : reject(new Error('Das Pac-Man-Modul wurde unvollständig geladen.'));
-        script.onerror = () => reject(new Error('pacman.js konnte nicht geladen werden.'));
-        document.head.appendChild(script);
-    }).catch(error => {
-        pacmanModulePromise = null;
-        throw error;
-    });
-
-    return pacmanModulePromise;
+function startSolitaire() {
+    hub.gameType = 'solitaire';
+    enterGameView();
+    refreshAllUI();
 }
 
 function startPacman() {
-    const launch = () => {
-        if (!isPacmanModuleReady()) throw new Error('Das Pac-Man-Modul ist nicht verfügbar.');
-        window.PacmanGame.start();
-        hub.gameType = 'pacman';
-        enterGameView();
-        document.getElementById('game-log').innerHTML = '';
-        logEvent('🟡 Pac-Man gestartet – sammle alle Punkte!', '#38d9e8');
-        refreshAllUI();
-        renderActiveBoard();
-    };
-    const reportFailure = error => {
-        console.error('Pac-Man konnte nicht gestartet werden:', error);
-        showGameCollectionMessage('Pac-Man konnte nicht geladen werden. Bitte schließe die PWA und öffne sie online erneut.');
-    };
-
-    if (isPacmanModuleReady()) {
-        try {
-            launch();
-        } catch (error) {
-            reportFailure(error);
-        }
-        return;
-    }
-
-    ensurePacmanModule().then(launch).catch(reportFailure);
-}
-
-function controlPacman(direction) {
-    if (hub.view !== 'GAME' || hub.gameType !== 'pacman') return;
-    PacmanGame.setDirection(direction);
-}
-
-function togglePacmanPause() {
-    if (hub.view !== 'GAME' || hub.gameType !== 'pacman') return;
-    PacmanGame.togglePause();
+    hub.gameType = 'pacman';
+    enterGameView();
+    document.getElementById('game-log').innerHTML = '';
+    logEvent('🟡 Pac-Man gestartet – sammle alle Punkte!', '#38d9e8');
     refreshAllUI();
-    renderActiveBoard();
 }
 
-function restartPacman() {
-    if (hub.view !== 'GAME' || hub.gameType !== 'pacman') return;
-    PacmanGame.start();
-    refreshAllUI();
-    renderActiveBoard();
+function startSkatShowcase() {
+    hub.gameType = 'skat';
+    enterGameView();
+    document.getElementById('mode-badge').textContent = 'Skat';
+    document.getElementById('header-sub').textContent = 'Gegen KI oder online mit drei Spielern';
 }
 
 function toggleMadn3D() {
@@ -3464,10 +3403,6 @@ function updateBoardDimensions() {
         const pad = size * 0.1;
         const step = (size - pad * 2) / 6;
         metrics = { size, pad, step, cell: step };
-    } else if (hub.gameType === 'tic') {
-        const pad = size * 0.08;
-        const cell = (size - pad * 2) / 3;
-        metrics = { size, pad, step: cell, cell };
     } else if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
         metrics = { size, height, pad: size * 0.04, step: size * 0.08, cell: size * 0.08 };
     } else {
@@ -4116,11 +4051,9 @@ function renderOnlineBlackjackPanel() {
 }
 
 function renderActiveBoard() {
-    if (hub.gameType === 'pacman') PacmanGame.render(ctx, metrics.size, metrics.size);
-    else if (hub.gameType === 'madn') renderMadnBoard();
+    if (hub.gameType === 'madn') renderMadnBoard();
     else if (hub.gameType === 'muehle') renderMuehleBoard();
     else if (hub.gameType === 'dame') renderDameBoard();
-    else if (hub.gameType === 'tic') renderTicBoard();
     else if (hub.gameType === 'connect4') renderConnect4Panel();
     else if (hub.gameType === 'kniffel') renderKniffelPanel();
     else if (hub.gameType === 'battleship') renderBattleshipPanel();
@@ -4887,25 +4820,10 @@ function renderWordchainPanel() {
     panel.querySelector('[data-wordchain-pass]').addEventListener('click', passWordchainTurn);
 }
 
-let lastFrameTime = 0;
-let lastPacmanUiState = '';
-function mainLoop(timestamp = performance.now()) {
-    const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.05) : 0;
-    lastFrameTime = timestamp;
+function mainLoop() {
     let needsDraw = false;
     if (hub.view === 'GAME') {
         hub.pulseTime += 0.1;
-        if (hub.gameType === 'pacman') {
-            const active = PacmanGame.update(delta);
-            const state = PacmanGame.getSnapshot();
-            const uiState = `${state.score}:${state.lives}:${state.dotsLeft}:${state.paused}:${state.status}`;
-            if (uiState !== lastPacmanUiState) {
-                lastPacmanUiState = uiState;
-                refreshAllUI();
-                needsDraw = true;
-            }
-            if (active) needsDraw = true;
-        }
         if (hub.gameType === 'madn' && madn.phase === 'SELECT_PIECE' &&
             !document.getElementById('game-view').classList.contains('madn-3d')) needsDraw = true;
         if (hub.gameType === 'muehle' || hub.gameType === 'dame') needsDraw = true;
@@ -6441,25 +6359,6 @@ function deselectBoardSelection() {
 }
 
 window.addEventListener('keydown', (e) => {
-    if (hub.view === 'GAME' && hub.gameType === 'pacman') {
-        const key = e.key.toLowerCase();
-        const direction = {
-            arrowup: 'up', w: 'up',
-            arrowleft: 'left', a: 'left',
-            arrowdown: 'down', s: 'down',
-            arrowright: 'right', d: 'right'
-        }[key];
-        if (direction) {
-            e.preventDefault();
-            controlPacman(direction);
-            return;
-        }
-        if (key === ' ' || key === 'p') {
-            e.preventDefault();
-            togglePacmanPause();
-            return;
-        }
-    }
     if (e.code === 'Space' && hub.view === 'GAME' && hub.gameType === 'madn' && document.getElementById('setup-modal').classList.contains('hidden')) {
         e.preventDefault();
         onMadnRollPress();
@@ -6485,9 +6384,6 @@ function showVictoryModal(playSound) {
     } else if (hub.gameType === 'dame') {
         const w = DAME_META[dame.winner];
         document.getElementById('victory-winner-text').textContent = `${dame.playerNames[dame.winner] || w.name} gewinnt! ${dame.winReason}`;
-    } else if (hub.gameType === 'tic') {
-        document.getElementById('victory-winner-text').textContent =
-            tic.winner === 3 ? 'Unentschieden!' : `Spieler ${tic.winner === 1 ? 'X' : 'O'} gewinnt!`;
     } else if (hub.gameType === 'uno') {
         document.getElementById('victory-winner-text').textContent =
             `${normalizeUnoPlayerName(uno.playerNames[uno.winner], uno.winner)} gewinnt das UNO-Spiel!`;
@@ -7346,19 +7242,16 @@ function startLocalGame() {
         requestScreenWakeLock();
         refreshAllUI(); renderMuehleBoard(); scheduleMuehleAI();
     } else if (gType === 'tic') {
-        tic.board = Array(9).fill(0);
-        tic.turn = 1;
-        tic.winner = null;
-        tic.roles = {
-            1: document.getElementById('slot-role-1').value,
-            2: document.getElementById('slot-role-2').value
-        };
+        ticPlayerRoles = [
+            document.getElementById('slot-role-1').value,
+            document.getElementById('slot-role-2').value
+        ];
         hub.gameType = 'tic';
         closeSetupModal();
         enterGameView();
         document.getElementById('game-log').innerHTML = '';
         logEvent('❌ Neue Tic-Tac-Toe-Partie gestartet!', '#fcd34d');
-        refreshAllUI(); renderTicBoard(); scheduleTicAI();
+        refreshAllUI();
     } else if (gType === 'uno') {
         const playerIds = [];
         const roles = {};
@@ -7534,43 +7427,13 @@ function refreshAllUI() {
         shareBtn.classList.remove('visible');
     }
 
+    if (hub.gameType === 'tic' || hub.gameType === 'pacman') return;
+
     const madnBox = document.getElementById('madn-controls');
     const boardBox = document.getElementById('board-hint-box');
-    const pacmanBox = document.getElementById('pacman-controls');
     const grid = document.getElementById('players-grid');
 
-    if (hub.gameType === 'pacman') {
-        madnBox.classList.add('hidden');
-        boardBox.classList.add('hidden');
-        pacmanBox.classList.remove('hidden');
-        grid.className = 'players-grid';
-        const state = PacmanGame.getSnapshot();
-        const status = state.status === 'won' ? 'Gewonnen'
-            : state.status === 'lost' ? 'Spiel vorbei'
-                : state.paused ? 'Pause' : 'Im Spiel';
-        document.getElementById('turn-badge-dot').style.backgroundColor = '#ffe600';
-        document.getElementById('turn-player-label').textContent = 'Pac-Man';
-        document.getElementById('status-badge').textContent = status;
-        document.getElementById('status-badge').className = 'badge-pill';
-        document.getElementById('pacman-hint').textContent = state.status === 'won'
-            ? 'Labyrinth geschafft! Starte eine neue Runde, wenn du möchtest.'
-            : state.status === 'lost'
-                ? 'Keine Leben mehr. Starte neu und versuche es noch einmal.'
-                : state.paused
-                    ? 'Pausiert. Drücke P oder tippe auf Fortsetzen.'
-                    : `Punkte sammeln: ${state.dotsLeft} verbleibend.`;
-        document.getElementById('pacman-pause').textContent = state.paused ? '▶ Fortsetzen' : '⏸ Pause';
-        document.getElementById('pacman-pause').disabled = state.status !== 'running';
-        grid.innerHTML = `<div class="player-card active">
-            <span class="player-card-name">Punkte</span>
-            <div class="player-card-stats"><strong>${state.score}</strong></div>
-        </div>
-        <div class="player-card">
-            <span class="player-card-name">Leben</span>
-            <div class="player-card-stats"><strong>${'● '.repeat(state.lives).trim() || '0'}</strong></div>
-        </div>`;
-    } else if (hub.gameType === 'madn') {
-        pacmanBox.classList.add('hidden');
+    if (hub.gameType === 'madn') {
         madnBox.classList.remove('hidden');
         boardBox.classList.add('hidden');
         grid.className = 'players-grid four-cols';
@@ -7643,7 +7506,6 @@ function refreshAllUI() {
                 </div>`;
         });
     } else if (hub.gameType === 'muehle') {
-        pacmanBox.classList.add('hidden');
         madnBox.classList.add('hidden');
         boardBox.classList.remove('hidden');
         grid.className = 'players-grid';
@@ -7692,7 +7554,6 @@ function refreshAllUI() {
                 </div>`;
         });
     } else if (hub.gameType === 'dame') {
-        pacmanBox.classList.add('hidden');
         madnBox.classList.add('hidden');
         boardBox.classList.remove('hidden');
         grid.className = 'players-grid';
@@ -7732,7 +7593,6 @@ function refreshAllUI() {
                 </div>`;
         });
     } else {
-        pacmanBox.classList.add('hidden');
         madnBox.classList.add('hidden');
         boardBox.classList.remove('hidden');
         grid.className = 'players-grid';
@@ -7744,13 +7604,7 @@ function refreshAllUI() {
         let playerName = 'Spieler';
         let color = '#fcd34d';
 
-        if (hub.gameType === 'tic') {
-            title = tic.winner ? 'Beendet' : `Spieler ${tic.turn}`;
-            color = tic.turn === 1 ? '#dc2626' : '#2563eb';
-            status = tic.winner ? 'Sieg' : 'Zug';
-            hint = tic.winner ? 'Die Partie ist beendet.' : 'Wähle ein freies Feld.';
-            playerName = tic.turn === 1 ? 'X' : 'O';
-        } else if (hub.gameType === 'uno') {
+        if (hub.gameType === 'uno') {
             title = !uno.started ? 'Warteraum' : uno.winner ? 'Beendet' : normalizeUnoPlayerName(uno.playerNames[uno.turn], uno.turn);
             color = ['#dc2626', '#2563eb', '#eab308', '#16a34a'][uno.turn - 1] || '#fcd34d';
             status = !uno.started ? `${uno.playerIds.length}/4 Plätze` : uno.winner ? 'Sieg' : `Farbe ${uno.activeColor}`;
@@ -8010,8 +7864,7 @@ function refreshAllUI() {
 
         const playerIds = [1, 2];
         playerIds.forEach(id => {
-            const active = (hub.gameType === 'tic' && tic.turn === id)
-                || (hub.gameType === 'romme' && romme.turn === id)
+            const active = (hub.gameType === 'romme' && romme.turn === id)
                 || (hub.gameType === 'maumau' && maumau.turn === id);
             let cards = '';
             if (hub.gameType === 'romme') cards = romme.hands[id].length;
@@ -8586,15 +8439,6 @@ canvas.addEventListener('pointerdown', (e) => {
     const rect = canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
-
-    if (hub.gameType === 'tic') {
-        const pad = metrics.size * 0.08;
-        const cell = (metrics.size - pad * 2) / 3;
-        const c = Math.floor((px - pad) / cell);
-        const r = Math.floor((py - pad) / cell);
-        if (r >= 0 && r < 3 && c >= 0 && c < 3) executeTicMove(r * 3 + c);
-        return;
-    }
 
     if (['uno', 'romme', 'maumau'].includes(hub.gameType)) {
         const state = hub.gameType === 'uno' ? uno : (hub.gameType === 'romme' ? romme : maumau);

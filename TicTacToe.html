@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10241b">
+  <title>Tic-Tac-Toe</title>
+  <link rel="stylesheet" href="./TicTacToe.css">
+  <script src="./TicTacToe.js" defer></script>
+</head>
+<body class="tic-page">
+  <main class="tic-shell">
+    <header class="tic-header">
+      <span class="tic-mark" aria-hidden="true">❌</span>
+      <div>
+        <h1>Tic-Tac-Toe</h1>
+        <p>Setze drei Zeichen in eine Reihe.</p>
+      </div>
+    </header>
+    <p id="tic-status" class="tic-status" role="status" aria-live="polite"></p>
+    <div id="tic-board" class="tic-board" role="group" aria-label="Tic-Tac-Toe-Spielfeld"></div>
+    <button id="tic-new-game" class="tic-new-game" type="button" hidden>Neue Runde</button>
+  </main>
+</body>
+</html>

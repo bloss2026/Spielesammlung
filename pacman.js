@@ -400,3 +400,88 @@
         getSnapshot
     };
 })();
+
+if (document.body.classList.contains('pacman-page')) {
+    const canvas = document.getElementById('pacman-canvas');
+    const context = canvas.getContext('2d');
+    const scoreElement = document.getElementById('pacman-score');
+    const livesElement = document.getElementById('pacman-lives');
+    const statusElement = document.getElementById('pacman-status');
+    const pauseButton = document.getElementById('pacman-pause');
+    let lastFrameTime = 0;
+    let canvasWidth = 0;
+    let canvasHeight = 0;
+
+    function resizeCanvas() {
+        const bounds = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvasWidth = bounds.width;
+        canvasHeight = bounds.height;
+        canvas.width = Math.round(canvasWidth * dpr);
+        canvas.height = Math.round(canvasHeight * dpr);
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function updateStatus() {
+        const state = window.PacmanGame.getSnapshot();
+        scoreElement.textContent = state.score.toLocaleString('de-DE');
+        livesElement.textContent = state.lives ? '● '.repeat(state.lives).trim() : '0';
+        statusElement.textContent = state.status === 'won'
+            ? 'Labyrinth geschafft!'
+            : state.status === 'lost'
+                ? 'Keine Leben mehr. Starte eine neue Runde.'
+                : state.paused
+                    ? 'Pausiert. Drücke P oder tippe auf Fortsetzen.'
+                    : `Noch ${state.dotsLeft} Punkte im Labyrinth.`;
+        pauseButton.textContent = state.paused ? '▶ Fortsetzen' : '⏸ Pause';
+        pauseButton.disabled = state.status !== 'running';
+    }
+
+    function frame(timestamp) {
+        const delta = lastFrameTime ? Math.min((timestamp - lastFrameTime) / 1000, 0.05) : 0;
+        lastFrameTime = timestamp;
+        window.PacmanGame.update(delta);
+        window.PacmanGame.render(context, canvasWidth, canvasHeight);
+        updateStatus();
+        window.requestAnimationFrame(frame);
+    }
+
+    const directionsByKey = {
+        arrowup: 'up', w: 'up',
+        arrowleft: 'left', a: 'left',
+        arrowdown: 'down', s: 'down',
+        arrowright: 'right', d: 'right'
+    };
+
+    document.addEventListener('keydown', event => {
+        const key = event.key.toLowerCase();
+        const direction = directionsByKey[key];
+        if (direction) {
+            event.preventDefault();
+            window.PacmanGame.setDirection(direction);
+        } else if (key === ' ' || key === 'p') {
+            event.preventDefault();
+            window.PacmanGame.togglePause();
+            updateStatus();
+        }
+    });
+
+    document.querySelectorAll('[data-direction]').forEach(button => {
+        button.addEventListener('click', () => window.PacmanGame.setDirection(button.dataset.direction));
+    });
+    pauseButton.addEventListener('click', () => {
+        window.PacmanGame.togglePause();
+        updateStatus();
+    });
+    document.getElementById('pacman-restart').addEventListener('click', () => {
+        window.PacmanGame.start();
+        updateStatus();
+    });
+    window.addEventListener('resize', resizeCanvas);
+    new ResizeObserver(resizeCanvas).observe(canvas);
+
+    window.PacmanGame.start();
+    resizeCanvas();
+    updateStatus();
+    window.requestAnimationFrame(frame);
+}

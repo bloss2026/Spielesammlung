@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050711">
+  <title>Pac-Man</title>
+  <link rel="stylesheet" href="./Pacman.css">
+  <script src="./pacman.js" defer></script>
+</head>
+<body class="pacman-page">
+  <main class="pacman-shell">
+    <header class="pacman-header">
+      <div>
+        <h1>Pac-Man</h1>
+        <p>Sammle alle Punkte und weiche den Geistern aus.</p>
+      </div>
+      <div class="pacman-stats" aria-label="Spielstand">
+        <span>Punkte <strong id="pacman-score">0</strong></span>
+        <span>Leben <strong id="pacman-lives">● ● ●</strong></span>
+      </div>
+    </header>
+    <section class="pacman-board-area" aria-label="Spielfeld">
+      <canvas id="pacman-canvas" aria-label="Pac-Man-Labyrinth"></canvas>
+    </section>
+    <p id="pacman-status" class="pacman-status" role="status" aria-live="polite"></p>
+    <footer class="pacman-controls" aria-label="Pac-Man-Steuerung">
+      <div class="pacman-actions">
+        <button id="pacman-pause" type="button">⏸ Pause</button>
+        <button id="pacman-restart" type="button">↻ Neu starten</button>
+      </div>
+      <div class="pacman-dpad" role="group" aria-label="Richtung">
+        <button type="button" aria-label="Nach oben" data-direction="up">▲</button>
+        <button type="button" aria-label="Nach links" data-direction="left">◀</button>
+        <button type="button" aria-label="Nach unten" data-direction="down">▼</button>
+        <button type="button" aria-label="Nach rechts" data-direction="right">▶</button>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

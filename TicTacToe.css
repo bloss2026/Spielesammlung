@@ -1,0 +1,230 @@
+.main-stage.tic-game {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: stretch;
+    gap: 0;
+}
+
+.tic-game #board-wrapper,
+.tic-game .side-panel {
+    display: none;
+}
+
+.tic-game-panel {
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid rgba(253, 230, 138, 0.16);
+    border-radius: 14px;
+}
+
+.tic-game-panel iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    border: 0;
+}
+
+@media (min-aspect-ratio: 11/10), (min-width: 1024px) {
+    .main-stage.tic-game {
+        flex-direction: column;
+        gap: 0;
+    }
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+.tic-page {
+    min-height: 100dvh;
+    margin: 0;
+    display: grid;
+    place-items: center;
+    padding: clamp(12px, 3vw, 24px);
+    background:
+        radial-gradient(ellipse at 50% 35%, rgba(56, 103, 75, 0.72), transparent 58%),
+        linear-gradient(145deg, #173326, #0b1913 78%);
+    color: #f8fafc;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.tic-shell {
+    display: grid;
+    justify-items: center;
+    gap: clamp(16px, 3vh, 26px);
+    width: min(100%, 560px);
+    padding: clamp(20px, 5vw, 36px);
+    border: 1px solid rgba(231, 197, 138, 0.28);
+    border-radius: 28px;
+    background: linear-gradient(155deg, rgba(18, 38, 29, 0.96), rgba(7, 18, 13, 0.96));
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.4), inset 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.tic-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    justify-content: center;
+}
+
+.tic-mark {
+    display: grid;
+    place-items: center;
+    width: 58px;
+    height: 58px;
+    border: 1px solid rgba(248, 113, 113, 0.28);
+    border-radius: 18px;
+    background: linear-gradient(145deg, rgba(248, 113, 113, 0.18), rgba(248, 113, 113, 0.06));
+    font-size: 1.8rem;
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.tic-header h1 {
+    margin: 0;
+    color: #f4d69b;
+    font-size: clamp(1.45rem, 5vw, 2rem);
+    letter-spacing: 0.015em;
+}
+
+.tic-header p {
+    margin: 4px 0 0;
+    color: #b7c8bb;
+    font-size: 0.9rem;
+}
+
+.tic-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    margin: 0;
+    padding: 8px 18px;
+    border: 1px solid rgba(231, 197, 138, 0.2);
+    border-radius: 999px;
+    background: rgba(3, 12, 8, 0.38);
+    color: #f4d69b;
+    font-weight: 700;
+    text-align: center;
+    transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.tic-status.is-x {
+    border-color: rgba(248, 113, 113, 0.38);
+    color: #ff9696;
+}
+
+.tic-status.is-o {
+    border-color: rgba(96, 165, 250, 0.38);
+    color: #8fc2ff;
+}
+
+.tic-status.is-finished {
+    border-color: rgba(253, 230, 138, 0.48);
+    background: rgba(253, 230, 138, 0.1);
+    color: #fde68a;
+}
+
+.tic-board {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    width: min(100%, 440px, 64vh);
+    aspect-ratio: 1;
+    overflow: hidden;
+    border: 1px solid rgba(231, 197, 138, 0.22);
+    border-radius: 22px;
+    background: linear-gradient(145deg, rgba(18, 39, 29, 0.92), rgba(7, 18, 13, 0.92));
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.28), inset 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.tic-cell {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #f8fafc;
+    font: 800 clamp(3.5rem, 19vw, 7rem) / 1 system-ui, sans-serif;
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease, text-shadow 150ms ease;
+}
+
+.tic-cell:not(:nth-child(3n)) {
+    border-right: 2px solid rgba(231, 197, 138, 0.72);
+}
+
+.tic-cell:nth-child(-n + 6) {
+    border-bottom: 2px solid rgba(231, 197, 138, 0.72);
+}
+
+.tic-cell:not(:disabled):hover {
+    background: rgba(231, 197, 138, 0.08);
+}
+
+.tic-cell:focus-visible,
+.tic-new-game:focus-visible {
+    z-index: 1;
+    outline: 3px solid #fde68a;
+    outline-offset: -5px;
+}
+
+.tic-cell:disabled {
+    cursor: default;
+}
+
+.tic-cell.is-winning {
+    background: linear-gradient(145deg, rgba(253, 230, 138, 0.2), rgba(253, 230, 138, 0.06));
+    text-shadow: 0 0 24px currentColor;
+}
+
+.tic-cell.is-x {
+    color: #f87171;
+}
+
+.tic-cell.is-o {
+    color: #60a5fa;
+}
+
+.tic-new-game {
+    min-height: 46px;
+    padding: 10px 20px;
+    border: 1px solid #fde68a;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #fde68a, #f59e0b);
+    color: #1c1917;
+    font: 800 0.95rem system-ui, sans-serif;
+    cursor: pointer;
+}
+
+@media (max-height: 600px) {
+    .tic-shell {
+        gap: 10px;
+        padding: 12px;
+    }
+
+    .tic-mark {
+        width: 44px;
+        height: 44px;
+        border-radius: 14px;
+    }
+
+    .tic-header p {
+        display: none;
+    }
+
+    .tic-board {
+        width: min(100%, 52vh, 360px);
+    }
+}

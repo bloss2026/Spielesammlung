@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boardgame-hub-pwa-v93';
+const CACHE_NAME = 'boardgame-hub-pwa-v103';
 const ASSET_PATHS = [
   './',
   './index.html',
@@ -9,6 +9,18 @@ const ASSET_PATHS = [
   './three.min.js',
   './madn3d.js',
   './pacman.js',
+  './Solitär.html',
+  './Solitär.css',
+  './Solitär.js',
+  './TicTacToe.html',
+  './TicTacToe.css',
+  './TicTacToe.js',
+  './Pacman.html',
+  './Pacman.css',
+  './Skat.html',
+  './Skat.css',
+  './Skat.js',
+  './SkatEngine.js',
   './manifest.json',
 ];
 const ASSETS = ASSET_PATHS.map(path =>

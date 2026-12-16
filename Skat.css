@@ -1,0 +1,1313 @@
+:root {
+    --bg:#07100c;
+    --panel:#0d1d15;
+    --panel-2:#10271a;
+    --felt:#1b5a3c;
+    --felt-dark:#123f2b;
+    --gold:#d0ad62;
+    --gold-light:#f1d99b;
+    --text:#f7f5ed;
+    --muted:#9fb1a3;
+    --line:rgba(216,185,111,.22);
+}
+
+* {
+    box-sizing:border-box;
+    margin:0;
+    padding:0;
+}
+
+html,
+body {
+    min-height:100%;
+}
+
+body {
+    min-height:100vh;
+    color:var(--text);
+    font-family:Inter,"Segoe UI",Arial,sans-serif;
+    background:
+        radial-gradient(circle at 50% 0,#14291d 0,transparent 38rem),
+        var(--bg);
+}
+
+button,
+input,
+select {
+    font:inherit;
+}
+
+button {
+    color:inherit;
+    cursor:pointer;
+}
+
+.skat-page [hidden] {
+    display:none !important;
+}
+
+.app {
+    min-height:100vh;
+    display:flex;
+    flex-direction:column;
+}
+
+.topbar {
+    height:68px;
+    flex:none;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:0 32px;
+    border-bottom:1px solid rgba(255,255,255,.08);
+    background:rgba(5,12,8,.92);
+}
+
+.brand {
+    display:flex;
+    align-items:center;
+    gap:11px;
+}
+
+.brand-icon {
+    width:43px;
+    height:43px;
+    display:grid;
+    place-items:center;
+    border:1px solid var(--line);
+    border-radius:12px;
+    color:var(--gold-light);
+    background:#10271a;
+    font-size:25px;
+}
+
+.brand strong {
+    display:block;
+    font-size:21px;
+    letter-spacing:.18em;
+}
+
+.brand small {
+    display:block;
+    margin-top:3px;
+    color:var(--muted);
+    font-size:8px;
+    letter-spacing:.18em;
+}
+
+.top-center {
+    color:var(--muted);
+    font-size:9px;
+    letter-spacing:.16em;
+}
+
+.live-dot {
+    display:inline-block;
+    width:7px;
+    height:7px;
+    margin-right:7px;
+    border-radius:50%;
+    background:#65ce8e;
+    box-shadow:0 0 10px #65ce8e;
+}
+
+.top-actions {
+    display:flex;
+    gap:8px;
+}
+
+.top-button {
+    width:38px;
+    height:38px;
+    display:grid;
+    place-items:center;
+    border:1px solid rgba(255,255,255,.12);
+    border-radius:10px;
+    background:#ffffff08;
+}
+
+.main {
+    width:100%;
+    max-width:1280px;
+    flex:1;
+    margin:0 auto;
+    padding:18px 24px;
+}
+
+.skat-start-screen {
+    min-height:calc(100vh - 68px);
+    display:grid;
+    place-items:center;
+}
+
+.skat-start-card {
+    width:min(620px,100%);
+    padding:44px;
+    border:1px solid var(--line);
+    border-radius:18px;
+    background:linear-gradient(145deg,rgba(16,39,26,.98),rgba(7,16,12,.98));
+    box-shadow:0 24px 70px #0008;
+}
+
+.eyebrow {
+    color:var(--gold);
+    font-size:9px;
+    font-weight:800;
+    letter-spacing:.22em;
+}
+
+.skat-start-card h1 {
+    margin-top:9px;
+    color:var(--gold-light);
+    font-size:44px;
+}
+
+.skat-start-card > p {
+    max-width:48ch;
+    margin-top:9px;
+    color:#c2cfc5;
+    line-height:1.55;
+}
+
+.skat-name-field {
+    display:grid;
+    gap:7px;
+    margin-top:20px;
+    color:var(--gold-light);
+    font-size:12px;
+    font-weight:700;
+}
+
+.skat-name-field input {
+    width:100%;
+    min-height:46px;
+    padding:10px 13px;
+    border:1px solid var(--line);
+    border-radius:10px;
+    outline:none;
+    background:#06100b;
+    color:var(--text);
+}
+
+.skat-mode-buttons,
+.skat-online-options {
+    display:flex;
+    flex-wrap:wrap;
+    gap:9px;
+    margin-top:18px;
+}
+
+.skat-online-options {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    padding-top:16px;
+    border-top:1px solid rgba(255,255,255,.12);
+}
+
+.skat-rules {
+    display:grid;
+    gap:9px;
+    margin-top:17px;
+    padding:12px 14px;
+    border:1px solid rgba(255,255,255,.1);
+    border-radius:10px;
+    background:#ffffff06;
+    color:#d5ddcf;
+    font-size:12px;
+}
+
+.skat-rules summary {
+    color:var(--gold-light);
+    font-weight:700;
+    cursor:pointer;
+}
+
+.skat-rules label {
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+
+.skat-rules input {
+    accent-color:var(--gold);
+}
+
+.skat-rules p {
+    color:var(--muted);
+    font-size:10px;
+    line-height:1.4;
+}
+
+.skat-action-button {
+    min-height:44px;
+    padding:9px 15px;
+    border:1px solid var(--line);
+    border-radius:9px;
+    background:#ffffff0b;
+    color:var(--gold-light);
+    font-weight:750;
+}
+
+.skat-action-button.primary {
+    border-color:#d3b568;
+    background:linear-gradient(145deg,#d8ba70,#a98443);
+    color:#1a1710;
+}
+
+.skat-action-button:disabled {
+    opacity:.45;
+    cursor:not-allowed;
+}
+
+.skat-action-button.compact {
+    min-height:36px;
+    padding:7px 11px;
+    font-size:11px;
+}
+
+.skat-action-button.danger {
+    border-color:#b96a62;
+    color:#ffb1a9;
+}
+
+.skat-menu-status {
+    min-height:20px;
+    margin-top:12px;
+    color:var(--gold-light);
+    font-size:13px;
+}
+
+.skat-menu-status.is-error {
+    color:#ffaaa0;
+}
+
+.skat-lobby {
+    margin-top:18px;
+    padding:16px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:#ffffff08;
+}
+
+.skat-lobby-heading {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+}
+
+.skat-lobby-heading h2 {
+    margin-top:4px;
+    color:var(--gold-light);
+    font-size:18px;
+}
+
+.skat-lobby-players {
+    display:grid;
+    gap:7px;
+    margin:14px 0;
+    list-style:none;
+}
+
+.skat-lobby-players li {
+    display:flex;
+    justify-content:space-between;
+    padding:9px 11px;
+    border-radius:8px;
+    background:#ffffff0a;
+    font-size:13px;
+}
+
+.seat-status {
+    color:var(--muted);
+}
+
+#skat-game-screen {
+    min-height:0;
+}
+
+.game-info {
+    height:48px;
+    display:flex;
+    align-items:flex-end;
+    justify-content:space-between;
+    margin-bottom:10px;
+}
+
+.game-info h1 {
+    margin-top:3px;
+    font-size:28px;
+}
+
+.game-badge {
+    padding:9px 13px;
+    border:1px solid var(--line);
+    border-radius:30px;
+    color:var(--gold-light);
+    background:#d7b46a0d;
+    font-size:9px;
+    letter-spacing:.08em;
+}
+
+.skat-action-panel {
+    min-height:68px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    margin-bottom:12px;
+    padding:10px 14px;
+    border:1px solid var(--line);
+    border-radius:11px;
+    background:linear-gradient(110deg,#10271a,#09150f);
+}
+
+.skat-action-panel p {
+    min-height:18px;
+    margin-top:3px;
+    color:#e5e0d1;
+    font-size:13px;
+}
+
+.skat-action-controls {
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:flex-end;
+    gap:7px;
+}
+
+.skat-action-controls .skat-action-button {
+    min-height:38px;
+    padding:8px 11px;
+    font-size:12px;
+}
+
+.skat-action-controls select {
+    min-height:38px;
+    padding:7px 9px;
+    border:1px solid var(--line);
+    border-radius:8px;
+    background:#07130e;
+    color:var(--gold-light);
+}
+
+.skat-action-controls .selected {
+    border-color:var(--gold-light);
+    background:#d7b46a35;
+}
+
+.table-scene {
+    position:relative;
+    height:clamp(360px,46vh,500px);
+}
+
+.table {
+    position:relative;
+    height:100%;
+    overflow:hidden;
+    border:9px solid #35291d;
+    border-radius:16px;
+    outline:1px solid #80643d;
+    background:
+        linear-gradient(rgba(255,255,255,.018) 1px,transparent 1px),
+        linear-gradient(90deg,rgba(255,255,255,.018) 1px,transparent 1px),
+        radial-gradient(circle at 50% 35%,#2a7050,#164b34 58%,#103522);
+    background-size:28px 28px,28px 28px,auto;
+    box-shadow:0 18px 45px #0008,inset 0 0 38px #08170f99;
+}
+
+.table:before {
+    content:"";
+    position:absolute;
+    inset:12px;
+    border:1px solid rgba(208,173,98,.28);
+    border-radius:8px;
+}
+
+.table-grain,
+.table-inner-ring {
+    display:none;
+}
+
+.player {
+    position:absolute;
+    z-index:5;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:5px;
+}
+
+.top-player {
+    top:44%;
+    left:18px;
+}
+
+.left-player {
+    right:18px;
+    top:44%;
+}
+
+.top-player .avatar,
+.top-player .player-name {
+    transform:translateX(44px);
+}
+
+.left-player .avatar,
+.left-player .player-name {
+    transform:translateX(-44px);
+}
+
+.top-player .vertical-hand,
+.left-player .vertical-hand {
+    transform:translateY(-94px);
+}
+
+.right-player {
+    right:50%;
+    bottom:20px;
+    top:auto;
+    transform:translateX(50%);
+}
+
+.avatar {
+    width:46px;
+    height:46px;
+    display:grid;
+    place-items:center;
+    border:2px solid var(--gold);
+    border-radius:50%;
+    background:#183625;
+    color:var(--gold-light);
+    font-weight:800;
+}
+
+.avatar-left {
+    background:#263e52;
+}
+
+.avatar-right {
+    background:#65502f;
+}
+
+.player-name {
+    text-align:center;
+}
+
+.player-name strong {
+    display:block;
+    font-size:12px;
+}
+
+.player-name small {
+    display:block;
+    margin-top:2px;
+    color:#c4d1c6;
+    font-size:8px;
+}
+
+.opponent-hand {
+    display:flex;
+    height:45px;
+}
+
+.vertical-hand {
+    position:relative;
+    width:42px;
+    height:192px;
+}
+
+.vertical-hand .back-card {
+    position:absolute;
+    top:calc(var(--card-index, 0) * 18px);
+    left:0;
+    width:42px;
+    height:30px;
+    margin:0;
+    transform:rotate(var(--card-angle, 0deg));
+    transform-origin:center;
+}
+
+.back-card {
+    width:31px;
+    height:44px;
+    position:relative;
+    border:2px solid #eee5d3;
+    border-radius:5px;
+    background:
+        repeating-linear-gradient(45deg,#fff2 0 2px,transparent 2px 5px),
+        #1d5034;
+    box-shadow:0 5px 10px #0007;
+}
+
+.back-card:after {
+    content:"♠";
+    position:absolute;
+    inset:0;
+    display:grid;
+    place-items:center;
+    color:var(--gold-light);
+}
+
+.top-hand .back-card {
+    margin:0 -7px;
+}
+
+.vertical-hand .back-card {
+    width:27px;
+    height:39px;
+    margin:0 -8px;
+}
+
+.table-center {
+    position:absolute;
+    z-index:3;
+    left:50%;
+    top:51%;
+    width:58%;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    transform:translate(-50%,-50%);
+}
+
+.center-emblem {
+    width:86px;
+    height:86px;
+    display:grid;
+    place-items:center;
+    margin-bottom:10px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:#0d2a1ccc;
+}
+
+.emblem-inner {
+    width:72px;
+    height:72px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    border:1px solid rgba(208,173,98,.18);
+    border-radius:9px;
+    color:var(--gold-light);
+}
+
+.emblem-inner span {
+    font-size:29px;
+}
+
+.emblem-inner strong {
+    font-size:10px;
+    letter-spacing:.24em;
+}
+
+.emblem-inner small {
+    display:none;
+}
+
+.center-cards {
+    height:88px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+}
+
+.playing-card {
+    position:relative;
+    flex:none;
+    width:72px;
+    height:104px;
+    border:1px solid #d4cdbd;
+    border-radius:7px;
+    background:linear-gradient(145deg,#fff,#e9e5da);
+    color:#1a211b;
+    box-shadow:0 7px 16px #0008;
+}
+
+.playing-card.red {
+    color:#c23038;
+}
+
+.corner {
+    position:absolute;
+    top:5px;
+    left:6px;
+    font-size:12px;
+    line-height:1;
+    font-weight:900;
+}
+
+.corner.bottom {
+    top:auto;
+    left:auto;
+    right:6px;
+    bottom:5px;
+    transform:rotate(180deg);
+}
+
+.suit {
+    position:absolute;
+    inset:0;
+    display:grid;
+    place-items:center;
+    font-size:36px;
+}
+
+.center-card {
+    margin:0 -10px;
+}
+
+.center-label {
+    display:flex;
+    align-items:center;
+    gap:10px;
+    margin-top:8px;
+    color:var(--gold);
+    font-size:8px;
+    letter-spacing:.2em;
+}
+
+.label-line {
+    width:28px;
+    height:1px;
+    background:var(--line);
+}
+
+.skat-pile {
+    position:absolute;
+    z-index:4;
+    top:12px;
+    left:50%;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    transform:translateX(-50%);
+}
+
+.skat-pile .back-card {
+    width:29px;
+    height:42px;
+}
+
+.skat-one {
+    transform:rotate(-8deg);
+}
+
+.skat-two {
+    margin-top:-38px;
+    transform:rotate(8deg);
+}
+
+.skat-pile span {
+    margin-top:5px;
+    color:var(--gold-light);
+    font-size:7px;
+    letter-spacing:.16em;
+}
+
+.hand-section {
+    height:116px;
+    margin-top:10px;
+}
+
+.hand-header {
+    height:34px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+}
+
+.hand-header h2 {
+    margin-top:2px;
+    font-size:18px;
+}
+
+.hand-count {
+    padding:7px 10px;
+    border:1px solid var(--line);
+    border-radius:20px;
+    color:var(--gold-light);
+    font-size:8px;
+}
+
+.player-hand {
+    height:82px;
+    display:flex;
+    align-items:flex-end;
+    justify-content:center;
+    padding:5px 0;
+}
+
+.hand-card {
+    width:68px;
+    height:96px;
+    margin-left:-12px;
+}
+
+.hand-card:first-child {
+    margin-left:0;
+}
+
+.hand-card .corner {
+    font-size:11px;
+}
+
+.hand-card .suit {
+    font-size:31px;
+}
+
+.skat-player-hand .hand-card {
+    padding:0;
+}
+
+.skat-player-hand .hand-card.is-selected {
+    transform:translateY(-14px);
+    outline:3px solid var(--gold-light);
+    outline-offset:2px;
+}
+
+.skat-player-hand .hand-card:focus-visible {
+    outline:3px solid var(--gold-light);
+}
+
+.bottom-panel {
+    min-height:58px;
+    display:flex;
+    align-items:center;
+    gap:18px;
+    margin-top:8px;
+    padding:9px 14px;
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:10px;
+    background:#0b1911;
+}
+
+.panel-info {
+    display:flex;
+    align-items:center;
+    gap:10px;
+}
+
+.panel-icon {
+    width:38px;
+    height:38px;
+    display:grid;
+    place-items:center;
+    border:1px solid var(--line);
+    border-radius:9px;
+    color:var(--gold);
+}
+
+.panel-info strong,
+.panel-info small {
+    display:block;
+}
+
+.panel-info strong {
+    font-size:12px;
+}
+
+.panel-info small {
+    margin-top:3px;
+    color:var(--muted);
+    font-size:9px;
+}
+
+.panel-stats {
+    display:flex;
+    gap:28px;
+}
+
+.panel-stats small {
+    display:block;
+    margin-bottom:3px;
+    color:var(--muted);
+    font-size:7px;
+    letter-spacing:.08em;
+}
+
+.panel-stats strong {
+    color:var(--gold-light);
+}
+
+.panel-decoration {
+    margin-left:auto;
+    color:var(--gold);
+    letter-spacing:.35em;
+}
+
+.skat-score-board {
+    display:flex;
+    gap:8px;
+    font-size:11px;
+}
+
+.skat-score-board strong {
+    color:var(--gold-light);
+}
+
+.skat-control-field {
+    display:grid;
+    gap:4px;
+    color:#d5ddcf;
+    font-size:10px;
+}
+
+.skat-contract-options {
+    display:flex;
+    flex-wrap:wrap;
+    gap:7px;
+}
+
+.skat-check {
+    display:flex;
+    align-items:center;
+    gap:5px;
+    font-size:11px;
+}
+
+.skat-check input {
+    accent-color:var(--gold);
+}
+
+.skat-current-trick {
+    gap:4px;
+}
+
+.skat-current-trick .playing-card {
+    width:58px;
+    height:84px;
+    margin:0 -7px;
+}
+
+.skat-current-trick .corner {
+    font-size:9px;
+}
+
+.skat-current-trick .suit {
+    font-size:25px;
+}
+
+.skat-trick-entry {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:2px;
+    color:var(--gold-light);
+    font-size:8px;
+}
+
+footer {
+    display:flex;
+    justify-content:space-between;
+    padding:14px 32px;
+    color:#718578;
+    font-size:8px;
+    letter-spacing:.16em;
+}
+
+@media (max-width:750px) {
+    html,
+    body {
+        height:100%;
+        overflow:hidden;
+    }
+
+    .app {
+        height:100dvh;
+        min-height:100dvh;
+        overflow:hidden;
+    }
+
+    .topbar {
+        height:54px;
+        padding:0 10px;
+    }
+
+    .brand-icon {
+        width:36px;
+        height:36px;
+        border-radius:9px;
+        font-size:21px;
+    }
+
+    .brand strong {
+        font-size:17px;
+    }
+
+    .brand small,
+    .top-center {
+        display:none;
+    }
+
+    .top-button {
+        width:34px;
+        height:34px;
+    }
+
+    .main {
+        height:calc(100dvh - 54px);
+        min-height:0;
+        padding:6px 8px;
+        overflow:hidden;
+    }
+
+    .skat-start-screen {
+        min-height:100%;
+        align-items:start;
+        padding-top:28px;
+    }
+
+    .skat-start-card {
+        max-height:calc(100dvh - 82px);
+        overflow:auto;
+        padding:20px;
+    }
+
+    .skat-start-card h1 {
+        font-size:32px;
+    }
+
+    .skat-online-options {
+        grid-template-columns:1fr;
+    }
+
+    #skat-game-screen {
+        position:relative;
+        height:100%;
+        display:grid;
+        grid-template-rows:38px 78px minmax(220px,1fr) 82px 48px;
+        gap:6px;
+    }
+
+    .game-info {
+        height:38px;
+        align-items:center;
+        margin:0;
+    }
+
+    .game-info h1 {
+        font-size:19px;
+    }
+
+    .game-badge {
+        max-width:160px;
+        overflow:hidden;
+        white-space:nowrap;
+        text-overflow:ellipsis;
+        padding:7px 9px;
+        font-size:7px;
+    }
+
+    .skat-action-panel {
+        height:78px;
+        min-height:78px;
+        align-items:flex-start;
+        flex-direction:column;
+        gap:3px;
+        margin:0;
+        padding:6px 9px;
+        overflow:visible;
+    }
+
+    .skat-action-panel p {
+        min-height:11px;
+        margin-top:1px;
+        font-size:10px;
+    }
+
+    .skat-action-controls {
+        width:100%;
+        justify-content:flex-start;
+        flex-wrap:nowrap;
+        gap:5px;
+    }
+
+    .skat-action-controls .skat-action-button {
+        min-height:32px;
+        padding:6px 8px;
+        font-size:10px;
+    }
+
+    .skat-action-controls select {
+        min-height:32px;
+        min-width:64px;
+        padding:5px 7px;
+        font-size:10px;
+    }
+
+    .table-scene {
+        height:auto;
+        min-height:240px;
+    }
+
+    .table {
+        height:100%;
+        border-width:6px;
+        border-radius:10px;
+    }
+
+    .table:before {
+        inset:7px;
+        border-radius:6px;
+    }
+
+    .left-player,
+    .right-player {
+        top:37%;
+    }
+
+    .top-player {
+        left:7px;
+        top:37%;
+        transform:none;
+    }
+
+    .left-player {
+        right:7px;
+    }
+
+    .right-player {
+        top:auto;
+        right:50%;
+        bottom:66px;
+        transform:translateX(50%);
+    }
+
+    .avatar {
+        width:32px;
+        height:32px;
+        font-size:13px;
+    }
+
+    .player-name strong {
+        font-size:8px;
+    }
+
+    .player-name small {
+        font-size:6px;
+    }
+
+    .back-card {
+        width:21px;
+        height:31px;
+    }
+
+    .top-hand .back-card {
+        margin:0 -6px;
+    }
+
+    .vertical-hand .back-card {
+        width:42px;
+        height:30px;
+        margin:0;
+    }
+
+    .back-card:after {
+        font-size:12px;
+    }
+
+    .table-center {
+        top:48%;
+        width:62%;
+    }
+
+    .center-emblem {
+        width:54px;
+        height:54px;
+        margin-bottom:4px;
+        border-radius:8px;
+    }
+
+    .emblem-inner {
+        width:44px;
+        height:44px;
+        border-radius:6px;
+    }
+
+    .emblem-inner span {
+        font-size:18px;
+    }
+
+    .emblem-inner strong {
+        font-size:7px;
+    }
+
+    .center-cards {
+        height:58px;
+    }
+
+    .skat-current-trick .playing-card,
+    .center-card {
+        width:39px;
+        height:58px;
+        margin:0 -6px;
+    }
+
+    .skat-current-trick .corner,
+    .corner {
+        font-size:7px;
+    }
+
+    .skat-current-trick .suit,
+    .suit {
+        font-size:19px;
+    }
+
+    .center-label {
+        margin-top:4px;
+        font-size:6px;
+    }
+
+    .label-line {
+        width:16px;
+    }
+
+    .skat-pile {
+        top:8px;
+        left:50%;
+        right:auto;
+        transform:translateX(-50%);
+    }
+
+    .skat-pile .back-card {
+        width:20px;
+        height:29px;
+    }
+
+    .skat-two {
+        margin-top:-26px;
+    }
+
+    .hand-section {
+        position:absolute;
+        z-index:15;
+        left:8px;
+        right:8px;
+        bottom:142px;
+        height:74px;
+        margin:0;
+        overflow:hidden;
+        pointer-events:none;
+    }
+
+    .hand-header {
+        display:none;
+    }
+
+    .hand-header h2 {
+        font-size:14px;
+    }
+
+    .hand-header .eyebrow {
+        font-size:7px;
+    }
+
+    .hand-count {
+        padding:5px 7px;
+        font-size:7px;
+    }
+
+    .player-hand {
+        height:74px;
+        align-items:flex-end;
+        padding:0 0 5px;
+        pointer-events:auto;
+    }
+
+    .hand-card {
+        width:clamp(27px,7.7vw,44px);
+        height:clamp(42px,10vw,56px);
+        margin-left:-6px;
+    }
+
+    .hand-card:first-child {
+        margin-left:0;
+    }
+
+    .hand-card .corner {
+        font-size:7px;
+    }
+
+    .hand-card .suit {
+        font-size:17px;
+    }
+
+    .bottom-panel {
+        height:48px;
+        min-height:48px;
+        margin:0;
+        padding:7px 9px;
+    }
+
+    .panel-info small,
+    .panel-decoration,
+    .skat-score-board {
+        display:none;
+    }
+
+    .panel-icon {
+        width:32px;
+        height:32px;
+        border-radius:8px;
+    }
+
+    .panel-info strong {
+        font-size:10px;
+    }
+
+    .panel-stats {
+        width:100%;
+        justify-content:flex-end;
+        gap:12px;
+    }
+
+    .panel-stats small {
+        font-size:6px;
+    }
+
+    .panel-stats strong {
+        font-size:11px;
+    }
+
+    footer {
+        display:none;
+    }
+}
+
+@media (max-width:380px) {
+    #skat-game-screen {
+        grid-template-rows:36px 78px minmax(200px,1fr) 76px 46px;
+        gap:5px;
+    }
+
+    .game-info {
+        height:36px;
+    }
+
+    .game-info h1 {
+        font-size:17px;
+    }
+
+    .skat-action-panel {
+        height:78px;
+        min-height:78px;
+    }
+
+    .hand-section {
+        height:76px;
+    }
+
+    .bottom-panel {
+        height:46px;
+        min-height:46px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        animation:none !important;
+        transition:none !important;
+    }
+}

@@ -11,10 +11,11 @@
     <title>Spielesammlung – Brett-, Karten- & Wortspiele</title>
     <link rel="stylesheet" href="./styles.css">
     <link rel="stylesheet" href="./blackjack.css">
+    <link rel="stylesheet" href="./TicTacToe.css">
+    <link rel="stylesheet" href="./Pacman.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
     <script src="./three.min.js" defer></script>
     <script src="./madn3d.js" defer></script>
-    <script src="./pacman.js" defer></script>
     <script src="./app.js" defer></script>
 </head>
 <body>
@@ -244,6 +245,42 @@
                     <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'blackjack')"><span aria-hidden="true">☆</span></button>
                 </article>
 
+                <article class="game-card" data-game-id="skat" data-game-category="cards">
+                    <button class="game-card-select" type="button" aria-label="Skat spielen" onclick="startSkatShowcase()"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">♠</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Skat</h2>
+                                <div class="game-card-meta">3 Spieler • KI & Online</div>
+                                <span class="game-card-recent hidden">Zuletzt angesehen</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Reize, wähle dein Spiel und gewinne Stiche gegen zwei KI-Gegner oder online.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'skat')"><span aria-hidden="true">☆</span></button>
+                </article>
+
+                <article class="game-card" data-game-id="solitaire" data-game-category="cards">
+                    <button class="game-card-select" type="button" aria-label="Solitär starten" onclick="startSolitaire()"></button>
+                    <div class="game-card-content">
+                        <div class="game-card-top">
+                            <div class="game-emoji-box">🃏</div>
+                            <div style="min-width:0">
+                                <h2 class="game-card-title font-game">Solitär</h2>
+                                <div class="game-card-meta">Einzelspieler • Klondike</div>
+                                <span class="game-card-recent hidden">Zuletzt gespielt</span>
+                            </div>
+                        </div>
+                        <p class="game-card-desc" style="margin-top:6px">
+                            Sortiere alle Karten nach Farbe vom Ass bis zum König auf die Zielstapel.
+                        </p>
+                    </div>
+                    <button class="game-favorite-toggle" type="button" aria-label="Zu Favoriten hinzufügen" aria-pressed="false" onclick="toggleGameFavorite(event, 'solitaire')"><span aria-hidden="true">☆</span></button>
+                </article>
+
                 <!-- 7. Stadt-Land-Fluss -->
                 <article class="game-card" data-game-id="slf" data-game-category="word">
                     <button class="game-card-select" type="button" aria-label="Stadt-Land-Fluss auswählen" onclick="openGameSetup('slf', 'local')"></button>
@@ -321,6 +358,18 @@
 
         <!-- SPIELANSICHT -->
         <main id="game-view" class="main-stage hidden">
+            <section id="solitaire-game-panel" class="solitaire-game-panel hidden" aria-label="Solitär">
+                <iframe src="./Solitär.html" title="Klondike Solitär" allow="fullscreen"></iframe>
+            </section>
+            <section id="tic-game-panel" class="tic-game-panel hidden" aria-label="Tic-Tac-Toe">
+                <iframe id="tic-game-frame" title="Tic-Tac-Toe"></iframe>
+            </section>
+            <section id="pacman-game-panel" class="pacman-game-panel hidden" aria-label="Pac-Man">
+                <iframe id="pacman-game-frame" title="Pac-Man"></iframe>
+            </section>
+            <section id="skat-game-panel" class="skat-game-panel hidden" aria-label="Skat">
+                <iframe id="skat-game-frame" title="Skat"></iframe>
+            </section>
             <header id="madn-immersive-header" class="madn-immersive-header hidden">
                 <div class="madn-glass-panel madn-brand-panel">
                     <div class="madn-color-dots" aria-hidden="true">
@@ -455,21 +504,6 @@
                         </button>
                     </div>
 
-                    <div id="pacman-controls" class="control-box pacman-controls hidden">
-                        <div id="pacman-hint" class="status-hint" role="status" aria-live="polite">
-                            Mit Pfeiltasten oder WASD bewegen.
-                        </div>
-                        <div class="pacman-actions">
-                            <button id="pacman-pause" type="button" class="btn-secondary" onclick="togglePacmanPause()">⏸ Pause</button>
-                            <button type="button" class="btn-secondary" onclick="restartPacman()">↻ Neu starten</button>
-                        </div>
-                        <div class="pacman-dpad" role="group" aria-label="Pac-Man-Steuerung">
-                            <button type="button" aria-label="Nach oben" onclick="controlPacman('up')">▲</button>
-                            <button type="button" aria-label="Nach links" onclick="controlPacman('left')">◀</button>
-                            <button type="button" aria-label="Nach unten" onclick="controlPacman('down')">▼</button>
-                            <button type="button" aria-label="Nach rechts" onclick="controlPacman('right')">▶</button>
-                        </div>
-                    </div>
                 </div>
 
                 <!-- 2. Spieler-Karten -->
